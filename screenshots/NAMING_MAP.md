@@ -1,0 +1,112 @@
+# Screenshot Naming Map — Cloud Computing Open-Ended Lab
+
+Convention: `phase##_descriptive-name.png` — lowercase, hyphenated words, zero-padded phase numbers.
+Each phase's screenshots live in `screenshots/phase##/`.
+Phase numbers follow the solo project plan (4 weeks, Days 1–26); the plan day and lab-manual task are noted per section.
+
+Evidence must come from your own implementation (lab manual §17: no copied screenshots).
+Never show real passwords, access keys, or tokens in screenshots (§11).
+
+---
+
+## Phase 01 — Machine Specs (Day 1; manual §6)
+| Filename | Content | Status |
+|---|---|---|
+| `phase01_machine-specs.png` | CPU model/cores, RAM total, free disk (C:/D:), OS caption in one terminal view | ✅ filed |
+
+Recorded machine data: Intel i7-1355U, 10 cores / 12 logical, 16 GB RAM, C: 96.2 GB free, D: 122 GB free, Windows 11 Pro 64-bit — meets minimums.
+
+## Phase 02 — Environment Verification (Days 1–2; manual Task 1)
+| Filename | Content | Status |
+|---|---|---|
+| `phase02_tools-verify.png` | §1.2 Verify tools: git 2.55.0 · VS Code 1.146.0 · Docker 29.9.2 + `docker info` daemon check | ✅ filed |
+| `phase02_docker-hello-world.png` | §1.4 Launch Docker Desktop: `wsl --status` (docker-desktop, WSL2), Docker version, `docker run --rm hello-world` success | ✅ filed |
+| `phase02_cluster-info-nodes-ready.png` | `kubectl cluster-info` + `kubectl get nodes -o wide` — minikube Ready control-plane, v1.37.0, containerd 2.3.4, Debian 12 WSL2 | ✅ filed |
+
+## Phase 03 — Kubernetes Basics Practice (Day 3; plan "Learn/refresh")
+| Filename | Content | Status |
+|---|---|---|
+| `phase03_kubectl-pods-wide.png` | `kubectl get pods -o wide` — `demo` Deployment, 2 replicas Running (recreate-attempt error visible, harmless) | ✅ filed |
+| `phase03_kubectl-services.png` | `kubectl get services` — `demo` ClusterIP exposed on 80/TCP alongside default `kubernetes` service | ✅ filed |
+
+## Phase 04 — FastAPI Student Services App, local (Days 4–6; manual Task 2)
+| Filename | Content | Status |
+|---|---|---|
+| `phase04_registration-endpoint.png` | POST /register success (bcrypt-hashed — never show plaintext password) | pending |
+| `phase04_login-endpoint.png` | POST /login success + failed attempt | pending |
+| `phase04_application-submit.png` | Application submission saved to local PostgreSQL | pending |
+| `phase04_document-upload.png` | Upload returning MinIO object key | pending |
+| `phase04_status-endpoint.png` | GET application status (Submitted / Under Review / Approved) | pending |
+| `phase04_admin-endpoint.png` | Protected admin list/update | pending |
+| `phase04_health-instance.png` | `/health` + `/instance` responses | pending |
+| `phase04_local-services.png` | Day 6: local PostgreSQL + MinIO containers wired to app (docker ps view) | pending |
+
+## Phase 05 — Dockerization + K8s Deployment, 2 replicas (Days 7–12; manual Tasks 3–4, Milestone M3)
+| Filename | Content | Status |
+|---|---|---|
+| `phase05_docker-build.png` | Multi-stage Dockerfile build output | pending |
+| `phase05_docker-run.png` | Container running locally, app responding | pending |
+| `phase05_manifests-applied.png` | kubectl apply of Deployment/Service/ConfigMap/Secret | pending |
+| `phase05_pods-wide.png` | `kubectl get pods -o wide`, ≥2 app replicas Running | pending |
+| `phase05_deployments-services.png` | `kubectl get deployments` + `kubectl get services` | pending |
+| `phase05_describe-deployment.png` | Probes/config visible in describe output | pending |
+| `phase05_pg-statefulset-pvc.png` | PostgreSQL StatefulSet + PVC bound (Day 9) | pending |
+| `phase05_minio-bucket.png` | MinIO + bucket + least-privilege access key (Day 9) | pending |
+| `phase05_replica-hits.png` | `/instance` returning different replica IDs (Day 11) | pending |
+
+## Phase 06 — Persistence & Backup/Restore (Days 13–14; manual Task 5)
+| Filename | Content | Status |
+|---|---|---|
+| `phase06_records-saved.png` | Seeded rows in PostgreSQL | pending |
+| `phase06_db-restart.png` | DB pod restart/deletion | pending |
+| `phase06_data-survives.png` | Records intact after restart | pending |
+| `phase06_backup-restore.png` | `pg_dump` → restore into test DB verified | pending |
+| `phase06_doc-survives-restart.png` | Uploaded document still accessible after app-pod restart | pending |
+
+## Phase 07 — Load Balancing, Experiment A (Day 15; manual Task 7)
+| Filename | Content | Status |
+|---|---|---|
+| `phase07_scaled-replicas.png` | Scale 1→2→3, `kubectl get pods -o wide` per run | pending |
+| `phase07_replica-ids.png` | 30 requests per run, instance IDs logged (feeds Experiment A table) | pending |
+
+## Phase 08 — HPA Auto-Scaling (Day 16; manual Task 8)
+| Filename | Content | Status |
+|---|---|---|
+| `phase08_hpa-created.png` | `kubectl get hpa` (min 2 / max 5, CPU 60%) | pending |
+| `phase08_hpa-describe.png` | `kubectl describe hpa` with conditions | pending |
+| `phase08_replica-change.png` | Replica count change under load (or documented limitation) | pending |
+
+## Phase 09 — Monitoring, Prometheus + Grafana (Days 17–18; manual Task 9, Milestone M4)
+| Filename | Content | Status |
+|---|---|---|
+| `phase09_prometheus-targets.png` | Targets page, scrapes healthy | pending |
+| `phase09_grafana-datasource.png` | Prometheus connected as data source | pending |
+| `phase09_dashboard-idle.png` | CPU, memory, pod count, request rate — idle | pending |
+| `phase09_dashboard-load.png` | Same dashboard under load | pending |
+| `phase09_bottleneck.png` | One visible bottleneck metric | pending |
+
+## Phase 10 — Load Testing with Locust (Days 19–21; manual Task 10, Experiment B)
+| Filename | Content | Status |
+|---|---|---|
+| `phase10_locust-baseline.png` | 10–25 users / 2 min: RPS, avg response, failures | pending |
+| `phase10_locust-normal.png` | 50 users / 3 min | pending |
+| `phase10_locust-medium.png` | 100–200 users / 3–5 min | pending |
+| `phase10_max-stable.png` | Max stable load actually achieved (honest — never fabricate 500) | pending |
+
+## Phase 11 — Fault Tolerance & Recovery (Day 22; manual Task 11, Experiment C)
+| Filename | Content | Status |
+|---|---|---|
+| `phase11_pod-deleted.png` | Delete app pod → replacement created | pending |
+| `phase11_service-continues.png` | Service answering during failure | pending |
+| `phase11_liveness-restart.png` | Unhealthy container restarted by liveness probe | pending |
+| `phase11_db-restart-recovery.png` | DB pod restart, records intact | pending |
+| `phase11_scale-down.png` | 3→2 replicas, routing continues | pending |
+| `phase11_restore-verified.png` | Restored backup contains expected records | pending |
+
+## Phase 12 — Diagram, Report, Submission, Viva (Days 23–26)
+| Filename | Content | Status |
+|---|---|---|
+| `phase12_architecture-diagram.png` | draw.io architecture diagram (request flow, replicas, DB, storage, PV, monitoring, load client) | pending |
+| `phase12_checklist-walk.png` | Section 18 final checklist walkthrough | pending |
+
+Viva rehearsal (Day 26) is live practice, not a screenshot deliverable.
