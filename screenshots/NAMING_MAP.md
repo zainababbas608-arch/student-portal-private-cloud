@@ -52,15 +52,16 @@ Recorded machine data: Intel i7-1355U, 10 cores / 12 logical, 16 GB RAM, C: 96.2
 ## Phase 05 — Dockerization + K8s Deployment, 2 replicas (Days 7–12; manual Tasks 3–4, Milestone M3)
 | Filename | Content | Status |
 |---|---|---|
-| `phase05_docker-build.png` | Multi-stage Dockerfile build output | pending |
-| `phase05_docker-run.png` | Container running locally, app responding | pending |
-| `phase05_manifests-applied.png` | kubectl apply of Deployment/Service/ConfigMap/Secret | pending |
-| `phase05_pods-wide.png` | `kubectl get pods -o wide`, ≥2 app replicas Running | pending |
-| `phase05_deployments-services.png` | `kubectl get deployments` + `kubectl get services` | pending |
-| `phase05_describe-deployment.png` | Probes/config visible in describe output | pending |
-| `phase05_pg-statefulset-pvc.png` | PostgreSQL StatefulSet + PVC bound (Day 9) | pending |
-| `phase05_minio-bucket.png` | MinIO + bucket + least-privilege access key (Day 9) | pending |
-| `phase05_replica-hits.png` | `/instance` returning different replica IDs (Day 11) | pending |
+| `phase05_docker-build.png` | Multi-stage Dockerfile build: `[+] Building 95.2s (12/12) FINISHED`, stages builder + runtime, image `student-portal:1.0` created (62.8 MB content) | ✅ filed |
+| `phase05_docker-run.png` | `docker run -d --name portal-app -p 5001:5000` with env config → container up, Uvicorn on :5000, `/health` 200, `/applications` JSON. ⚠ dev credentials visible — consider re-capturing with masked values | ✅ filed |
+| `phase05_manifests-applied.png` | Deployment `student-portal` applied and rolled out: `rollout restart` + `rollout status` showing 2/2 replicas updated, "successfully rolled out" | ✅ filed |
+| `phase05_kubectl-apply-manifests.png` | `kubectl apply` of all four manifests: k8s/postgres.yaml (StatefulSet configured), minio.yaml (PVC + deployment + service), app-deployment.yaml, app-service.yaml → rollout status success. Note: filename typo `postsgres.yaml` visible | ✅ filed |
+| `phase05_pods-wide.png` | `kubectl get pods -o wide` — minio, postgres-0, and 2× student-portal replicas Running on minikube with pod IPs | ✅ filed |
+| `phase05_deployments-services.png` | `kubectl get deployments` (student-portal 2/2) + `kubectl get services` (student-portal NodePort 30080, minio, postgres) | ✅ filed |
+| `phase05_describe-deployment.png` | `describe` excerpt: liveness (delay 10s, period 10s, failure 3) + readiness (delay 3s, period 5s) on /health; env from ConfigMap `portal-config` + Secret `portal-secrets`; memory limit 128Mi | ✅ filed |
+| `phase05_pg-statefulset-pvc.png` | `kubectl get statefulset` (postgres 1/1) + `kubectl get pvc` — data-postgres-0 and minio-data both **Bound**, 1Gi, RWO, standard class | ✅ filed |
+| `phase05_minio-bucket.png` | In-cluster check: `kubectl exec deploy/student-portal -- python … bucket_exists('documents')` → `bucket: True`. ⚠ credentials `devadmin`/`devpass123` visible in command | ✅ filed |
+| `phase05_replica-hits.png` | Service-level distribution proven: 10 in-cluster requests via `http://student-portal/instance` split evenly across both pods (`6hl29` ×5, `2d5r6` ×5). Endpoints confirmed 2/2, Session Affinity: None | ✅ filed |
 
 ## Phase 06 — Persistence & Backup/Restore (Days 13–14; manual Task 5)
 | Filename | Content | Status |

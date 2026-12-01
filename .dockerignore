@@ -1,0 +1,11 @@
+.venv/
+.git/
+.gitignore
+.env
+.vscode/
+screenshots/
+docs/
+k8s/
+__pycache__/
+*.pyc
+*.png
