@@ -32,7 +32,8 @@ Recorded machine data: Intel i7-1355U, 10 cores / 12 logical, 16 GB RAM, C: 96.2
 ## Phase 04 — FastAPI Student Services App, local (Days 4–6; manual Task 2)
 | Filename | Content | Status |
 |---|---|---|
-| `phase04_registration-endpoint.png` | POST /register success (bcrypt-hashed — never show plaintext password) | pending |
+| `phase04_registration-request.png` | POST /register request body (Swagger) — test account payload | ✅ filed |
+| `phase04_registration-response.png` | POST /register 201 response: id 1, name, email, "Registration successful" — password never returned | ✅ filed |
 | `phase04_login-endpoint.png` | POST /login success + failed attempt | pending |
 | `phase04_application-submit.png` | Application submission saved to local PostgreSQL | pending |
 | `phase04_document-upload.png` | Upload returning MinIO object key | pending |
