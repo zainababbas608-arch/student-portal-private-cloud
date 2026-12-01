@@ -108,5 +108,6 @@ Recorded machine data: Intel i7-1355U, 10 cores / 12 logical, 16 GB RAM, C: 96.2
 |---|---|---|
 | `phase12_architecture-diagram.png` | draw.io architecture diagram (request flow, replicas, DB, storage, PV, monitoring, load client) | pending |
 | `phase12_checklist-walk.png` | Section 18 final checklist walkthrough | pending |
+| `phase12_security-env-not-committed.png` | Security sweep (captured early): `.gitignore` covers `.env`, `.venv/`, `__pycache__/`, `uploads/`, `*.pyc`; `git ls-files` and `git log --all --full-history` show no `.env` ever tracked/committed | ✅ filed |
 
 Viva rehearsal (Day 26) is live practice, not a screenshot deliverable.
