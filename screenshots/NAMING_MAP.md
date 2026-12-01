@@ -34,12 +34,16 @@ Recorded machine data: Intel i7-1355U, 10 cores / 12 logical, 16 GB RAM, C: 96.2
 |---|---|---|
 | `phase04_registration-request.png` | POST /register request body (Swagger) — test account payload | ✅ filed |
 | `phase04_registration-response.png` | POST /register 201 response: id 1, name, email, "Registration successful" — password never returned | ✅ filed |
-| `phase04_login-endpoint.png` | POST /login success + failed attempt | pending |
+| `phase04_login-success.png` | POST /login 200 — student_id 1, "Login successful" | ✅ filed |
+| `phase04_login-invalid.png` | POST /login 401 — "Invalid email or password" (same message as unknown email: no account enumeration) | ✅ filed |
+| `phase04_health-instance.png` | `/health` → `{"status":"healthy"}` and `/instance` → hostname, both 200 | ✅ filed |
+| `phase04_db-tables.png` | `\dt` in portal-db: students, applications, documents tables exist | ✅ filed |
+| `phase04_password-hashed.png` | SQL check `password_hash = 'testpass123'` → `f` — proves plaintext is not stored | ✅ filed |
+| `phase04_password-hash-prefix.png` | bcrypt proof: `left(password_hash,7)` = `$2b$12$` (cost factor 12), length 60 — confirms bcrypt, not plaintext | ✅ filed |
 | `phase04_application-submit.png` | Application submission saved to local PostgreSQL | pending |
 | `phase04_document-upload.png` | Upload returning MinIO object key | pending |
 | `phase04_status-endpoint.png` | GET application status (Submitted / Under Review / Approved) | pending |
 | `phase04_admin-endpoint.png` | Protected admin list/update | pending |
-| `phase04_health-instance.png` | `/health` + `/instance` responses | pending |
 | `phase04_local-services.png` | Day 6: local PostgreSQL + MinIO containers wired to app (docker ps view) | pending |
 
 ## Phase 05 — Dockerization + K8s Deployment, 2 replicas (Days 7–12; manual Tasks 3–4, Milestone M3)
