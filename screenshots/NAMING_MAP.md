@@ -40,11 +40,14 @@ Recorded machine data: Intel i7-1355U, 10 cores / 12 logical, 16 GB RAM, C: 96.2
 | `phase04_db-tables.png` | `\dt` in portal-db: students, applications, documents tables exist | ✅ filed |
 | `phase04_password-hashed.png` | SQL check `password_hash = 'testpass123'` → `f` — proves plaintext is not stored | ✅ filed |
 | `phase04_password-hash-prefix.png` | bcrypt proof: `left(password_hash,7)` = `$2b$12$` (cost factor 12), length 60 — confirms bcrypt, not plaintext | ✅ filed |
-| `phase04_application-submit.png` | Application submission saved to local PostgreSQL | pending |
-| `phase04_document-upload.png` | Upload returning MinIO object key | pending |
-| `phase04_status-endpoint.png` | GET application status (Submitted / Under Review / Approved) | pending |
-| `phase04_admin-endpoint.png` | Protected admin list/update | pending |
-| `phase04_local-services.png` | Day 6: local PostgreSQL + MinIO containers wired to app (docker ps view) | pending |
+| `phase04_application-submit.png` | POST /applications 201 — `application_id: 3`, `status: "Submitted"`; row persisted in `applications` | ✅ filed |
+| `phase04_minio-bucket.png` | `mc ls local` — `documents/` bucket exists in portal-minio | ✅ filed |
+| `phase04_document-upload.png` | POST /documents 201 — `document_id: 2`, object_key `applications/1/3946dcc4…_phase01_machine-specs.png`, `size_bytes: 55334` | ✅ filed |
+| `phase04_minio-objects.png` | `mc ls --recursive local/documents` — two 54 KiB objects under `applications/1/` (upload tested twice) | ✅ filed |
+| `phase04_status-endpoint.png` | GET /status/1 — application_id, status "Submitted", program, submitted_at, documents list with object keys | ✅ filed |
+| `phase04_admin-endpoint.png` | /admin/stats: 401 without token ("Invalid admin token"), 200 with X-Admin-Token — counts students 3 / applications 3 / documents 2 | ✅ filed |
+| `phase04_document-download.png` | Presigned URL from `/documents/1/url` → localhost:9000 displays the uploaded PNG (proof storage is reachable) | ✅ filed |
+| `phase04_local-services.png` | `docker ps` — `portal-db` (postgres:16, 5432) + `portal-minio` (bitnamilegacy/minio:2025.7.23-debian-12-r5, 9000–9001) Up alongside minikube | ✅ filed |
 
 ## Phase 05 — Dockerization + K8s Deployment, 2 replicas (Days 7–12; manual Tasks 3–4, Milestone M3)
 | Filename | Content | Status |
