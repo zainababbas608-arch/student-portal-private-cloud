@@ -66,24 +66,26 @@ Recorded machine data: Intel i7-1355U, 10 cores / 12 logical, 16 GB RAM, C: 96.2
 ## Phase 06 — Persistence & Backup/Restore (Days 13–14; manual Task 5)
 | Filename | Content | Status |
 |---|---|---|
-| `phase06_records-saved.png` | Seeded rows in PostgreSQL | pending |
-| `phase06_db-restart.png` | DB pod restart/deletion | pending |
-| `phase06_data-survives.png` | Records intact after restart | pending |
-| `phase06_backup-restore.png` | `pg_dump` → restore into test DB verified | pending |
-| `phase06_doc-survives-restart.png` | Uploaded document still accessible after app-pod restart | pending |
+| `phase06_records-saved.png` | COUNT(*) = 1 applications / 1 documents; SELECT id, full_name, status → "Cluster Test · Submitted" | ✅ filed |
+| `phase06_db-restart.png` | `kubectl delete pod postgres-0` + `get pods -w`: replacement pod Running in 8s | ✅ filed |
+| `phase06_data-survives.png` | Two delete/restart cycles: new pod ContainerCreating → Running each time, COUNT(*) still 1; PVCs remain Bound | ✅ filed |
+| `phase06_backup-restore.png` | `pg_dump` → backup.sql (6443 B); DROP/CREATE portal_restore; restore via psql -q; setval ×3; COUNT(*) = 1 in restore DB; original DB still 1 | ✅ filed |
+| `phase06_doc-survives-restart.png` | MinIO presigned URL still serves the uploaded PNG after restarts (AWS SigV4 link visible) | ✅ filed |
 
 ## Phase 07 — Load Balancing, Experiment A (Day 15; manual Task 7)
 | Filename | Content | Status |
 |---|---|---|
-| `phase07_scaled-replicas.png` | Scale 1→2→3, `kubectl get pods -o wide` per run | pending |
-| `phase07_replica-ids.png` | 30 requests per run, instance IDs logged (feeds Experiment A table) | pending |
+| `phase07_scaled-replicas.png` | Cropped montage: scale 1→2→3 with rollout status + `kubectl get pods -o wide` for each (1, 2, 3 app pods) | ✅ filed |
+| `phase07_replica-ids.png` | Cropped montage of 30-request Counter results: 1 replica → 30/30 single endpoint; 2 replicas → 18/12; 3 replicas → 15/11/4 | ✅ filed |
+
+Experiment A recorded: replicas 1 → 30 requests, 30 single endpoint · replicas 2 → 18/12 roughly even · replicas 3 → 15/11/4 roughly even, random per connection.
 
 ## Phase 08 — HPA Auto-Scaling (Day 16; manual Task 8)
 | Filename | Content | Status |
 |---|---|---|
-| `phase08_hpa-created.png` | `kubectl get hpa` (min 2 / max 5, CPU 60%) | pending |
-| `phase08_hpa-describe.png` | `kubectl describe hpa` with conditions | pending |
-| `phase08_replica-change.png` | Replica count change under load (or documented limitation) | pending |
+| `phase08_hpa-created.png` | metrics-server addon enabled; `kubectl top pods`; `autoscale --cpu-percent=60 --min=2 --max=5`; `get hpa` shows cpu 5%/60%, 2 replicas | ✅ filed |
+| `phase08_hpa-describe.png` | `describe hpa`: min 2 / max 5, current 5% (5m) / 60%, AbleToScale True, ScalingActive True, ScalingLimited False (DesiredWithinRange) | ✅ filed |
+| `phase08_replica-change.png` | Under loadgen: HPA target 205%/60% → replicas 2 → 4 → 5 with pods listed at each step | ✅ filed |
 
 ## Phase 09 — Monitoring, Prometheus + Grafana (Days 17–18; manual Task 9, Milestone M4)
 | Filename | Content | Status |
