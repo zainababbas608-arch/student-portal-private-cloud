@@ -95,13 +95,13 @@ Experiment A recorded: replicas 1 → 30 requests, 30 single endpoint · replica
 | `phase09_dashboard-cpu-usage.png` | Grafana "Kubernetes / Compute Resources / Namespace (Pods)" — **CPU Usage** time series over **Last 15 minutes** (16:55–17:05 UTC) + CPU Quota table for minio, postgres-0, both student-portal pods (requests 100m, limits 500m) | ✅ filed |
 | `phase09_dashboard-memory-usage.png` | Same dashboard, **Memory Usage (w/o cache)** panel + Memory Quota table: portal pods ~54.5 MiB each (128 Mi request, 512 Mi limit), minio 196 MiB, postgres-0 22.4 MiB | ✅ filed |
 | `phase09_dashboard-idle.png` | CPU, memory, pod count, request rate — idle | pending — still need pod-count and request-rate panels in one view |
-| `phase09_dashboard-load.png` | Same dashboard under load | pending |
-| `phase09_bottleneck.png` | One visible bottleneck metric | pending |
+| `phase09_dashboard-load.png` | Same dashboard under load: 3 `loadgen` pods (58767ff7b9-mktkb / -ns554 / -pbgjv) at ~0.05 CPU each, CPU utilisation **92.5 %** of requests (18.5 % of limits), memory 65.6 % of requests | ✅ filed |
+| `phase09_bottleneck.png` | Cropped stat strip at peak load: CPU utilisation **97.1 %** of requests vs **19.4 %** of limits — requests are the binding constraint, not limits | ✅ filed |
 
 ## Phase 10 — Load Testing with Locust (Days 19–21; manual Task 10, Experiment B)
 | Filename | Content | Status |
 |---|---|---|
-| `phase10_locust-baseline.png` | 10–25 users / 2 min: RPS, avg response, failures | pending |
+| `phase10_locust-baseline.png` | 25 users / ~2 min against `http://student-portal` (in-cluster): 12.4 RPS, 1398 requests, 1 failure, p50 5 ms, p95 9 ms, p99 31 ms, avg 7.34 ms; per-endpoint breakdown for /applications, /health, /instance, /status/[id] | ✅ filed |
 | `phase10_locust-normal.png` | 50 users / 3 min | pending |
 | `phase10_locust-medium.png` | 100–200 users / 3–5 min | pending |
 | `phase10_max-stable.png` | Max stable load actually achieved (honest — never fabricate 500) | pending |
