@@ -90,9 +90,11 @@ Experiment A recorded: replicas 1 → 30 requests, 30 single endpoint · replica
 ## Phase 09 — Monitoring, Prometheus + Grafana (Days 17–18; manual Task 9, Milestone M4)
 | Filename | Content | Status |
 |---|---|---|
-| `phase09_prometheus-targets.png` | Targets page, scrapes healthy | pending |
-| `phase09_grafana-datasource.png` | Prometheus connected as data source | pending |
-| `phase09_dashboard-idle.png` | CPU, memory, pod count, request rate — idle | pending |
+| `phase09_prometheus-targets.png` | Prometheus → Status → Target health at `localhost:9090/targets`: grafana, apiserver, coredns (and further down kubelet/node-exporter) targets **UP**, scrape durations shown | ✅ filed |
+| `phase09_grafana-datasource.png` | Connections → Data sources: **Prometheus** at `http://monitoring-kube-prometheus-prometheus.monitoring:9090/` marked **default**, plus the test result "Successfully queried the Prometheus API." (montage) | ✅ filed |
+| `phase09_dashboard-cpu-usage.png` | Grafana "Kubernetes / Compute Resources / Namespace (Pods)" — **CPU Usage** time series over **Last 15 minutes** (16:55–17:05 UTC) + CPU Quota table for minio, postgres-0, both student-portal pods (requests 100m, limits 500m) | ✅ filed |
+| `phase09_dashboard-memory-usage.png` | Same dashboard, **Memory Usage (w/o cache)** panel + Memory Quota table: portal pods ~54.5 MiB each (128 Mi request, 512 Mi limit), minio 196 MiB, postgres-0 22.4 MiB | ✅ filed |
+| `phase09_dashboard-idle.png` | CPU, memory, pod count, request rate — idle | pending — still need pod-count and request-rate panels in one view |
 | `phase09_dashboard-load.png` | Same dashboard under load | pending |
 | `phase09_bottleneck.png` | One visible bottleneck metric | pending |
 
