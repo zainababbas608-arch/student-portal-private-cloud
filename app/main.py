@@ -6,13 +6,16 @@ from datetime import timedelta
 
 import bcrypt
 import psycopg
-from fastapi import FastAPI, File, Form, Header, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, Header, HTTPException, Request, UploadFile
+from fastapi.responses import HTMLResponse, Response
+from fastapi.staticfiles import StaticFiles
+from fastapi.templating import Jinja2Templates
 from minio.error import S3Error
 from pydantic import BaseModel, EmailStr
 
 from app.config import settings
 from app.db import init_db, pool
-from app.storage import ensure_bucket, presigned_url, upload_bytes
+from app.storage import ensure_bucket, get_bytes, presigned_url, upload_bytes
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -28,6 +31,10 @@ async def lifespan(app: FastAPI):
 app = FastAPI(lifespan=lifespan)
 HOSTNAME = socket.gethostname()
 
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+app.mount("/static", StaticFiles(directory=os.path.join(BASE_DIR, "static")), name="static")
+templates = Jinja2Templates(directory=os.path.join(BASE_DIR, "templates"))
+
 class RegisterIn(BaseModel):
     name: str
     email: EmailStr
@@ -42,7 +49,12 @@ class ApplicationIn(BaseModel):
     full_name: str
     program: str
 
-@app.get("/")
+@app.get("/", response_class=HTMLResponse)
+def ui(request: Request):
+    return templates.TemplateResponse(request, "index.html")
+
+
+@app.get("/api")
 def root():
     return {"service": "student-portal", "docs": "/docs", "health": "/health"}
 
@@ -167,6 +179,27 @@ def document_url(document_id: int):
     if not row:
         raise HTTPException(404, "Document not found")
     return {"url": presigned_url(row[0])}
+
+
+@app.get("/documents/{document_id}/download")
+def download_document(document_id: int):
+    """Stream a document through the portal so it works without exposing MinIO."""
+    with pool.connection() as conn:
+        row = conn.execute(
+            "SELECT object_key FROM documents WHERE id = %s", (document_id,)
+        ).fetchone()
+    if not row:
+        raise HTTPException(404, "Document not found")
+    try:
+        data, content_type = get_bytes(row[0])
+    except S3Error as exc:
+        raise HTTPException(502, f"Storage error: {exc.code}")
+    filename = os.path.basename(row[0]).replace('"', "")
+    return Response(
+        content=data,
+        media_type=content_type,
+        headers={"Content-Disposition": f'inline; filename="{filename}"'},
+    )
 
 @app.get("/status/{application_id}")
 def application_status(application_id: int):

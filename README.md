@@ -11,7 +11,7 @@ A containerized student services application deployed on a private Kubernetes cl
 
 This project designs and deploys a small but complete three-tier private cloud:
 
-- **Application tier** — FastAPI student portal (registration, login, applications, document upload)
+- **Application tier** — FastAPI student portal (registration, login, applications, document upload) with a server-rendered web interface at `/`
 - **Data tier** — PostgreSQL for structured records, MinIO (S3-compatible) for document storage
 - **Orchestration tier** — Docker + Kubernetes (Minikube) with scaling, load balancing, monitoring, and fault tolerance
 
@@ -60,6 +60,8 @@ The portal itself is intentionally simple; the focus of the lab is the cloud env
 
 | Method | Path | Description | Status |
 |---|---|---|---|
+| GET | `/` | Student-facing web interface (Jinja page + vanilla JS) | ✅ implemented |
+| GET | `/api` | Service metadata and links | ✅ implemented |
 | GET | `/health` | Liveness/readiness probe target | ✅ implemented |
 | GET | `/instance` | Returns container hostname (proves load balancing) | ✅ implemented |
 | POST | `/register` | Create student account (bcrypt-hashed password) | ✅ implemented |
@@ -68,10 +70,32 @@ The portal itself is intentionally simple; the focus of the lab is the cloud env
 | GET | `/applications` | List applications (optional `?student_id=`) | ✅ implemented |
 | POST | `/documents` | Upload a document to MinIO (PDF/PNG/JPEG, ≤5 MB) | ✅ implemented |
 | GET | `/documents/{id}/url` | Presigned download URL (1 hour) | ✅ implemented |
+| GET | `/documents/{id}/download` | Stream a document through the portal (works without exposing MinIO) | ✅ implemented |
 | GET | `/status/{id}` | Application status + attached documents | ✅ implemented |
 | GET | `/admin/stats` | Protected admin statistics (`X-Admin-Token`) | ✅ implemented |
 
 Interactive API documentation is available at `/docs` while the app is running.
+
+## Web interface
+
+![Student portal UI](docs/portal-ui.png)
+
+The application serves a student-facing interface at `http://localhost:8080/` (or the
+Service address). It is a single Jinja-rendered page with plain HTML/CSS/JavaScript —
+no separate frontend server, build step or CDN dependency.
+
+It covers the complete student flow against the same JSON API:
+
+- create an account (bcrypt hashing on the server) and sign in
+- submit a programme application and see the status badge
+- list the signed-in student's applications
+- upload a PDF/PNG/JPEG document to an application
+- open an uploaded document through the portal
+
+The browser stores only the student id, name and email in `localStorage`; the password is
+never stored client-side. Document downloads are streamed by
+`GET /documents/{id}/download` so they work through the Service without exposing MinIO.
+The Swagger UI at `/docs` remains available for the API-level demonstration.
 
 ## Database schema
 
@@ -90,7 +114,9 @@ Schema is created idempotently at application startup (`app/db.py`).
 ├── app/
 │   ├── config.py           # Environment-based settings (pydantic-settings)
 │   ├── db.py               # PostgreSQL connection pool + schema DDL
-│   ├── storage.py          # MinIO client: bucket creation, upload, presigned URLs
+│   ├── storage.py          # MinIO client: bucket, upload, download, presigned URLs
+│   ├── templates/          # Jinja page for the student interface
+│   ├── static/             # CSS and vanilla JavaScript for the interface
 │   └── main.py             # FastAPI application and routes
 ├── k8s/
 │   ├── postgres.yaml       # Headless Service + StatefulSet + volumeClaimTemplates

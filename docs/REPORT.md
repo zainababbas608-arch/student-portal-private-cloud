@@ -85,10 +85,22 @@ The system has three tiers:
 
 ### 3.1 Application
 
+The application also serves a student-facing web interface at `/`, built as a
+server-rendered Jinja page (`app/templates/index.html`) with plain CSS and vanilla
+JavaScript (`app/static/`). It uses the same JSON endpoints documented below, so there
+is no second backend or build pipeline to operate. The interface supports registration,
+sign-in, application submission, status viewing, document upload and document opening.
+
+![Student portal web interface](portal-ui.png)
+
+*Figure 2 — The student interface served by the FastAPI application (signed-in state).*
+
 The API exposes the following endpoints:
 
 | Method | Path | Behaviour |
 |---|---|---|
+| GET | `/` | Student-facing web interface (Jinja + vanilla JavaScript) |
+| GET | `/api` | Service metadata and links |
 | GET | `/health` | Returns `{"status":"healthy"}`; used by both probes |
 | GET | `/instance` | Returns the container hostname; used to prove load balancing |
 | POST | `/register` | Creates a student; password is bcrypt-hashed with cost 12 |
@@ -97,6 +109,7 @@ The API exposes the following endpoints:
 | GET | `/applications` | Lists applications, optionally filtered by `student_id` |
 | POST | `/documents` | Validates MIME type and size (≤ 5 MB), uploads to MinIO |
 | GET | `/documents/{id}/url` | Returns a presigned URL valid for one hour |
+| GET | `/documents/{id}/download` | Streams the document through the portal (no direct MinIO exposure) |
 | GET | `/status/{id}` | Returns application status and attached documents |
 | GET | `/admin/stats` | Protected by `X-Admin-Token`; returns aggregate counts |
 
@@ -115,7 +128,10 @@ documents     (id, application_id → applications.id, object_key, uploaded_at)
 - All credentials arrive through environment variables sourced from Kubernetes Secrets or a local `.env`; `.env` is git-ignored and has never been committed.
 - The admin endpoint requires a token header.
 - Uploads are restricted by MIME type and size.
-- Downloads use presigned URLs instead of public bucket access.
+- Downloads use presigned URLs instead of public bucket access; the web interface uses a
+  streaming download endpoint so MinIO never has to be exposed to the browser.
+- The web interface keeps only the student id, name and email in `localStorage` — never
+  the password or any token.
 - The application container runs as a non-root user in the final image stage.
 
 ### 3.3 Containerisation

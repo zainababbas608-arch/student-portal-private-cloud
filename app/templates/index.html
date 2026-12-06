@@ -1,0 +1,130 @@
+{% extends "base.html" %}
+{% block title %}Student Services Portal{% endblock %}
+{% block content %}
+<header class="topbar">
+  <a class="brand" href="/">
+    <span class="brand-mark">SP</span>
+    <span class="brand-text">
+      <strong>Student Services Portal</strong>
+      <small>Private cloud &middot; self-service</small>
+    </span>
+  </a>
+  <div id="session" class="session hidden">
+    <span class="session-label">Signed in as <strong id="who"></strong></span>
+    <button id="logout-btn" class="btn btn-ghost" type="button">Sign out</button>
+  </div>
+</header>
+
+<main class="page">
+  <section class="hero">
+    <div class="hero-copy">
+      <p class="eyebrow">Admissions &amp; records</p>
+      <h1>Apply, upload documents and track your application.</h1>
+      <p class="lede">One place for your student account, programme application and supporting files.
+        Your data is stored on the private cloud, not on this device.</p>
+      <p class="service-line"><span class="pulse" aria-hidden="true"></span><span id="service-status">Checking service&hellip;</span></p>
+    </div>
+    <div class="hero-card" aria-hidden="true">
+      <div class="hero-card-row"><span class="chip">FastAPI</span><span class="chip">PostgreSQL</span></div>
+      <div class="hero-card-row"><span class="chip">MinIO</span><span class="chip">Kubernetes</span></div>
+      <div class="hero-card-note">Two replicas &middot; health-checked &middot; persistent storage</div>
+    </div>
+  </section>
+
+  <section id="auth-area" class="grid two">
+    <article class="card">
+      <h2>Create your account</h2>
+      <p class="muted">New students start here. Passwords are stored as bcrypt hashes.</p>
+      <form id="register-form" class="form" autocomplete="on">
+        <label>Full name
+          <input name="name" type="text" required maxlength="120" placeholder="e.g. Amina Yusuf" autocomplete="name">
+        </label>
+        <label>Email
+          <input name="email" type="email" required placeholder="you@example.com" autocomplete="email">
+        </label>
+        <label>Password
+          <input name="password" type="password" required minlength="8" placeholder="At least 8 characters" autocomplete="new-password">
+        </label>
+        <button class="btn btn-primary" type="submit">Create account</button>
+      </form>
+    </article>
+
+    <article class="card">
+      <h2>Sign in</h2>
+      <p class="muted">Use the email and password you registered with.</p>
+      <form id="login-form" class="form" autocomplete="on">
+        <label>Email
+          <input name="email" type="email" required placeholder="you@example.com" autocomplete="username">
+        </label>
+        <label>Password
+          <input name="password" type="password" required placeholder="Your password" autocomplete="current-password">
+        </label>
+        <button class="btn btn-primary" type="submit">Sign in</button>
+      </form>
+      <p class="hint">Passwords are hashed with bcrypt before storage &mdash; never kept in plain text.</p>
+    </article>
+  </section>
+
+  <section id="workspace" class="workspace hidden">
+    <div class="grid two">
+      <article class="card">
+        <div class="card-head">
+          <h2>New application</h2>
+          <span class="badge badge-soft">Step 1</span>
+        </div>
+        <form id="application-form" class="form">
+          <label>Full name
+            <input name="full_name" type="text" required maxlength="120" placeholder="Name as on your documents">
+          </label>
+          <label>Programme
+            <select name="program" required>
+              <option value="">Choose a programme</option>
+              <option>BSc Information Technology</option>
+              <option>BSc Computer Science</option>
+              <option>BSc Software Engineering</option>
+              <option>Bachelor of Business Administration</option>
+              <option>BSc Data Science</option>
+            </select>
+          </label>
+          <button class="btn btn-primary" type="submit">Submit application</button>
+        </form>
+      </article>
+
+      <article class="card">
+        <div class="card-head">
+          <h2>My applications</h2>
+          <button id="refresh-btn" class="btn btn-ghost" type="button">Refresh</button>
+        </div>
+        <div id="application-list" class="application-list" aria-live="polite">
+          <p class="empty">Loading&hellip;</p>
+        </div>
+      </article>
+    </div>
+
+    <article id="status-card" class="card status-card hidden">
+      <div class="card-head">
+        <h2>Application <span id="status-id"></span></h2>
+        <button id="close-status" class="btn btn-ghost" type="button" aria-label="Close details">&times;</button>
+      </div>
+      <div class="status-meta">
+        <span id="status-badge" class="badge">Status</span>
+        <span id="status-program" class="muted"></span>
+        <span id="status-date" class="muted"></span>
+      </div>
+      <h3>Documents</h3>
+      <ul id="document-list" class="document-list"></ul>
+      <form id="upload-form" class="upload-form">
+        <label class="file-drop">
+          <span class="file-title">Attach a document</span>
+          <span class="file-hint">PDF, PNG or JPEG &middot; up to 5 MB</span>
+          <input id="file-input" name="file" type="file" accept="application/pdf,image/png,image/jpeg" required>
+        </label>
+        <button class="btn btn-primary" type="submit">Upload</button>
+      </form>
+    </article>
+  </section>
+</main>
+
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+{% endblock %}
+{% block scripts %}<script src="/static/app.js" defer></script>{% endblock %}
