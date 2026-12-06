@@ -94,7 +94,7 @@ Experiment A recorded: replicas 1 → 30 requests, 30 single endpoint · replica
 | `phase09_grafana-datasource.png` | Connections → Data sources: **Prometheus** at `http://monitoring-kube-prometheus-prometheus.monitoring:9090/` marked **default**, plus the test result "Successfully queried the Prometheus API." (montage) | ✅ filed |
 | `phase09_dashboard-cpu-usage.png` | Grafana "Kubernetes / Compute Resources / Namespace (Pods)" — **CPU Usage** time series over **Last 15 minutes** (16:55–17:05 UTC) + CPU Quota table for minio, postgres-0, both student-portal pods (requests 100m, limits 500m) | ✅ filed |
 | `phase09_dashboard-memory-usage.png` | Same dashboard, **Memory Usage (w/o cache)** panel + Memory Quota table: portal pods ~54.5 MiB each (128 Mi request, 512 Mi limit), minio 196 MiB, postgres-0 22.4 MiB | ✅ filed |
-| `phase09_dashboard-idle.png` | CPU, memory, pod count, request rate — idle | pending — still need pod-count and request-rate panels in one view |
+| `phase09_dashboard-idle.png` | Custom dashboard, genuinely idle: 5 ready pods, 2 app replicas, CPU **6.85 %** of requests, request-rate proxy **3.59 req/s** (last 15 min) | ✅ filed |
 | `phase09_dashboard-load.png` | Same dashboard under load: 3 `loadgen` pods (58767ff7b9-mktkb / -ns554 / -pbgjv) at ~0.05 CPU each, CPU utilisation **92.5 %** of requests (18.5 % of limits), memory 65.6 % of requests | ✅ filed |
 | `phase09_bottleneck.png` | Cropped stat strip at peak load: CPU utilisation **97.1 %** of requests vs **19.4 %** of limits — requests are the binding constraint, not limits | ✅ filed |
 
@@ -102,25 +102,38 @@ Experiment A recorded: replicas 1 → 30 requests, 30 single endpoint · replica
 | Filename | Content | Status |
 |---|---|---|
 | `phase10_locust-baseline.png` | 25 users / ~2 min against `http://student-portal` (in-cluster): 12.4 RPS, 1398 requests, 1 failure, p50 5 ms, p95 9 ms, p99 31 ms, avg 7.34 ms; per-endpoint breakdown for /applications, /health, /instance, /status/[id] | ✅ filed |
-| `phase10_locust-normal.png` | 50 users / 3 min | pending |
-| `phase10_locust-medium.png` | 100–200 users / 3–5 min | pending |
-| `phase10_max-stable.png` | Max stable load actually achieved (honest — never fabricate 500) | pending |
+| `phase10_locust-baseline-rps.png` | Locust CHART "Total Requests per Second" for the same baseline run: steady ~12 RPS after ramp, failure/s line flat at 0 | ✅ filed |
+| `phase10_locust-baseline-response-times.png` | Locust CHART "Response Times (ms)": p50 ~5 ms, p95 ~9–10 ms after the first-request spike (p95 92 ms at t=0), one ~24 ms p95 bump at 10:48:40 | ✅ filed |
+| `phase10_locust-normal.png` | 50 users / ~3 min: 24.6 RPS, 5,384 requests, 0 failures, p50 7 ms, p95 19 ms, p99 45 ms, avg 9.38 ms, max 135 ms; header shows Users 50 / Failures 0 % | ✅ filed |
+| `phase10_locust-normal-charts.png` | Same 50-user run: RPS steady ~25, response times p50 ~5 ms / p95 ~15–20 ms, Number of Users = 50 | ✅ filed |
+| `phase10_locust-medium.png` | 100 users / ~3 min: 48.9 RPS, 10,084 requests, 0 failures, p50 7 ms, p95 20 ms, p99 120 ms, avg 10.93 ms, max 517 ms; header shows Users 100 / Failures 0 % | ✅ filed |
+| `phase10_locust-medium-charts.png` | Same 100-user run: RPS ~49, response times, Number of Users = 100 | ✅ filed |
+| `phase10_locust-max-stable.png` | Maximum stable load actually achieved: 200 users / ~3 min, 99.1 RPS, 16,515 requests, 0 failures, p50 7 ms, p95 52 ms, p99 190 ms, avg 14.48 ms, max 496 ms (stat page; user count is shown in the paired charts file) | ✅ filed |
+| `phase10_locust-max-stable-charts.png` | Same 200-user run: RPS steady ~99, Number of Users = 200, response times p50 ~5 ms / p95 up to ~200 ms during ramp | ✅ filed |
 
 ## Phase 11 — Fault Tolerance & Recovery (Day 22; manual Task 11, Experiment C)
 | Filename | Content | Status |
 |---|---|---|
-| `phase11_pod-deleted.png` | Delete app pod → replacement created | pending |
-| `phase11_service-continues.png` | Service answering during failure | pending |
-| `phase11_liveness-restart.png` | Unhealthy container restarted by liveness probe | pending |
-| `phase11_db-restart-recovery.png` | DB pod restart, records intact | pending |
-| `phase11_scale-down.png` | 3→2 replicas, routing continues | pending |
-| `phase11_restore-verified.png` | Restored backup contains expected records | pending |
+| `phase11_pod-deleted.png` | `kubectl delete pod` on one app replica; Deployment creates a replacement, both replicas Ready again, Service health check returns `{"status":"healthy"}` | ✅ filed |
+| `phase11_service-continues.png` | 16 requests through the Service while one pod is deleted after request 8: **16 succeeded, 0 failed**; traffic moves to the surviving pod and then to the replacement | ✅ filed |
+| `phase11_liveness-restart.png` | Liveness probe pointed at a 404 path; kubelet marks the container unhealthy, restarts it (`RESTARTS` 1), manifest re-applied and rollout completes | ✅ filed |
+| `phase11_db-restart-recovery.png` | `postgres-0` deleted and recreated by the StatefulSet; PVC stays Bound; application row count still 1 and the record is intact | ✅ filed |
+| `phase11_scale-down.png` | 3 → 2 replicas under traffic: 6/6 requests HTTP 200 at 3 replicas, 6/6 after scale-down; endpoints shrink to the two remaining pods | ✅ filed |
+| `phase11_restore-verified.png` | `backup.sql` restored into a fresh `portal_verify` database: 1 student / 1 application / 1 document; record `1 · Cluster Test · BSc IT · Submitted` matches; original database intact | ✅ filed |
 
 ## Phase 12 — Diagram, Report, Submission, Viva (Days 23–26)
 | Filename | Content | Status |
 |---|---|---|
-| `phase12_architecture-diagram.png` | draw.io architecture diagram (request flow, replicas, DB, storage, PV, monitoring, load client) | pending |
-| `phase12_checklist-walk.png` | Section 18 final checklist walkthrough | pending |
+| `phase12_architecture-diagram.png` | Architecture diagram: client/Locust → Service → 2 app replicas → PostgreSQL + MinIO on PVCs, plus the Prometheus/Grafana monitoring stack and the 30080 NodePort | ✅ filed |
+| `phase12_checklist-walk.png` | Final checklist walkthrough (two stacked terminal captures): node Ready v1.37.0; 5 pods Running; Deployment 2/2 + StatefulSet + Services + both PVCs Bound + HPA 4 %/60 % (2→5); endpoints 2 IPs; `/health` 200; 5 monitoring pods Running; `backup.sql` 6443 B; `.env` ignored and never tracked | ✅ filed |
 | `phase12_security-env-not-committed.png` | Security sweep (captured early): `.gitignore` covers `.env`, `.venv/`, `__pycache__/`, `uploads/`, `*.pyc`; `git ls-files` and `git log --all --full-history` show no `.env` ever tracked/committed | ✅ filed |
 
 Viva rehearsal (Day 26) is live practice, not a screenshot deliverable.
+
+## Written deliverables
+
+| File | Content |
+|---|---|
+| `docs/REPORT.md` | Full report: design, implementation, all experiments, measured results, discussion, conclusion |
+| `docs/REPORT.docx` | Word version of the same report |
+| `docs/checklist.md` | Submission and demonstration checklist with commands and expected values |

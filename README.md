@@ -38,7 +38,9 @@ The portal itself is intentionally simple; the focus of the lab is the cloud env
               └────────────────────┘   └────────────────────┘
 ```
 
-*Diagram file: `screenshots/phase12/phase12_architecture-diagram.png` (planned).*
+![Architecture diagram](screenshots/phase12/phase12_architecture-diagram.png)
+
+*Full diagram: [`screenshots/phase12/phase12_architecture-diagram.png`](screenshots/phase12/phase12_architecture-diagram.png). It shows the request path, both application replicas, the data tier with persistent volumes, and the Prometheus/Grafana monitoring stack.*
 
 ## Technology stack
 
@@ -51,8 +53,8 @@ The portal itself is intentionally simple; the focus of the lab is the cloud env
 | Security | bcrypt | Password hashing (cost factor 12) |
 | Containerization | Docker | Reproducible application image |
 | Orchestration | Kubernetes (Minikube) | Deployments, Services, ConfigMaps, Secrets, PVCs |
-| Monitoring | Prometheus + Grafana | Cluster and application metrics *(planned)* |
-| Load testing | Locust | Capacity and scaling experiments *(planned)* |
+| Monitoring | Prometheus + Grafana | Cluster metrics, custom overview dashboard, bottleneck analysis |
+| Load testing | Locust | Capacity tests from 25 to 200 concurrent users |
 
 ## API endpoints
 
@@ -97,7 +99,12 @@ Schema is created idempotently at application startup (`app/db.py`).
 │   └── app-service.yaml    # NodePort Service (80 → 30080)
 ├── scripts/
 │   └── seed.py             # Demo students + applications
-├── docs/                   # Design notes and report material
+├── loadtest/
+│   └── locustfile.py       # Locust task mix used for all load tests
+├── docs/
+│   ├── REPORT.md           # Full project report
+│   ├── REPORT.docx         # Word version of the report
+│   └── checklist.md        # Final submission/demo checklist
 ├── screenshots/            # Evidence, indexed in screenshots/NAMING_MAP.md
 ├── Dockerfile              # Multi-stage build
 ├── .dockerignore
@@ -193,6 +200,12 @@ kubectl port-forward svc/student-portal 8080:80
 # or: minikube service student-portal --url
 ```
 
+> **NodePort note:** on this workstation the Minikube Docker driver does not expose
+> NodePort 30080 to the host. Service-level checks are therefore performed through
+> `kubectl port-forward` or from inside the cluster (for example from the Locust pod)
+> using the Service DNS name `http://student-portal`. This is a driver limitation, not
+> an application or manifest problem.
+
 Deployed objects:
 
 | Object | Kind | Notes |
@@ -207,7 +220,56 @@ Scaling:
 ```powershell
 kubectl scale deployment student-portal --replicas=3
 kubectl get pods -o wide
+
+# Horizontal Pod Autoscaler (2–5 replicas at 60 % CPU)
+kubectl autoscale deployment student-portal --cpu-percent=60 --min=2 --max=5
+kubectl get hpa
 ```
+
+## Monitoring
+
+The `kube-prometheus-stack` Helm release provides Prometheus, Grafana, node-exporter and
+kube-state-metrics in the `monitoring` namespace:
+
+```powershell
+helm repo add prometheus-community https://prometheus-community.github.io/helm-charts
+helm install monitoring prometheus-community/kube-prometheus-stack -n monitoring --create-namespace
+
+kubectl port-forward svc/monitoring-grafana -n monitoring 3000:80
+kubectl port-forward svc/monitoring-kube-prometheus-prometheus -n monitoring 9090:9090
+```
+
+A custom dashboard, **Student Portal — Cluster Overview**, shows pod count, available
+replicas, CPU and memory as a percentage of requests, and a request-rate proxy. The
+application does not expose `/metrics`, so request rate is derived from container
+network receive packets per second and is labelled as a proxy.
+
+Under a CPU stress load, the application pods reached **92.5 % of their CPU requests
+but only 18.5 % of their limits** (peak strip: 97.1 % vs 19.4 %). CPU requests are the
+binding constraint, which explains the latency growth in the load tests.
+
+## Load testing
+
+```powershell
+kubectl create deployment locust --image=locustio/locust:latest
+kubectl cp loadtest/locustfile.py default/<locust-pod>:/mnt/locust/locustfile.py
+kubectl port-forward pod/<locust-pod> 8089:8089
+# open http://localhost:8089, host = http://student-portal
+```
+
+Measured results (task mix: `/health` 5, `/applications` 3, `/instance` 2, `/status/1` 1):
+
+| Users | RPS | Requests | Failures | Median | p95 | p99 |
+|---|---|---|---|---|---|---|
+| 25 | 12.4 | 1,398 | 1 (0.07 %) | 5 ms | 9 ms | 31 ms |
+| 50 | 24.6 | 5,384 | 0 | 7 ms | 19 ms | 45 ms |
+| 100 | 48.9 | 10,084 | 0 | 7 ms | 20 ms | 120 ms |
+| 200 | 99.1 | 16,515 | 0 | 7 ms | 52 ms | 190 ms |
+
+200 users is the maximum stable load actually tested; no higher figure is claimed.
+Throughput scales almost linearly with users while median latency stays at 6–7 ms.
+The full discussion is in [`docs/REPORT.md`](docs/REPORT.md), and the submission
+checklist is in [`docs/checklist.md`](docs/checklist.md).
 
 
 ## Security measures
@@ -227,8 +289,8 @@ kubectl get pods -o wide
 |---|---|---|
 | 1 | Environment, Kubernetes basics, FastAPI app, PostgreSQL, auth, MinIO storage | ✅ complete |
 | 2 | Docker image, K8s Deployments/Services/ConfigMaps/Secrets/PVCs, 2 replicas | ✅ complete |
-| 3 | Persistence and backups, load balancing, HPA, Prometheus + Grafana | 🔄 in progress |
-| 4 | Locust load tests, fault-tolerance experiments, report, viva preparation | ⬜ planned |
+| 3 | Persistence and backups, load balancing, HPA, Prometheus + Grafana | ✅ complete |
+| 4 | Locust load tests, fault-tolerance experiments, report, viva preparation | ✅ complete |
 
 ## Evidence
 
