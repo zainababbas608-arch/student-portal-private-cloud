@@ -157,8 +157,33 @@ def main() -> int:
     )
     check("detected type overrides octet-stream -> 201", response.status_code == 201,
           str(response.status_code))
+    oversized = requests.post(
+        f"{BASE}/documents",
+        headers=auth(a_token),
+        data={"application_id": app_a_id},
+        files={"file": ("big.png", png + b"\x00" * (5 * 1024 * 1024), "image/png")},
+        timeout=30,
+    )
+    check("upload larger than 5 MB -> 413", oversized.status_code == 413,
+          str(oversized.status_code))
 
-    # 4. Admin token comparison and rejection.
+    # 4. Emails are case-insensitive, including rows stored with capitals.
+    mixed = requests.post(
+        f"{BASE}/register",
+        json={"name": "Probe Mixed", "email": f"Probe.Mixed.{STAMP}@Example.COM",
+              "password": PASSWORD},
+        timeout=15,
+    )
+    login = requests.post(
+        f"{BASE}/login",
+        json={"email": f"probe.mixed.{STAMP}@example.com", "password": PASSWORD},
+        timeout=15,
+    )
+    check("mixed-case registration logs in lowercase",
+          mixed.status_code == 201 and login.status_code == 200,
+          f"{mixed.status_code}/{login.status_code}")
+
+    # 5. Admin token comparison and rejection.
     response = requests.get(f"{BASE}/admin/stats", timeout=15)
     check("admin without token -> 401", response.status_code == 401,
           str(response.status_code))
@@ -175,7 +200,7 @@ def main() -> int:
         check("admin with correct token -> 200", False,
               "PORTAL_ADMIN_TOKEN not set")
 
-    # 5. Logout revokes the token server-side.
+    # 6. Logout revokes the token server-side.
     response = requests.post(f"{BASE}/logout", headers=auth(a_token), timeout=15)
     check("A logs out -> 200", response.status_code == 200, str(response.status_code))
     response = requests.get(f"{BASE}/me", headers=auth(a_token), timeout=15)
@@ -185,7 +210,7 @@ def main() -> int:
     check("B's token still valid -> 200", response.status_code == 200,
           str(response.status_code))
 
-    # 6. Nothing sensitive is echoed back.
+    # 7. Nothing sensitive is echoed back.
     check("register response contains no password",
           PASSWORD not in str(a.json()) and "token" in a.json())
 

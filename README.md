@@ -137,7 +137,7 @@ Schema is created idempotently at application startup (`app/db.py`).
 │   └── app-service.yaml    # NodePort Service (80 → 30080)
 ├── scripts/
 │   ├── seed.py             # Demo students + applications
-│   └── security_probe.py   # 25-check authorization/MIME/admin probe
+│   └── security_probe.py   # 27-check authorization/MIME/upload/login probe
 ├── loadtest/
 │   └── locustfile.py       # Locust task mix used for all load tests
 ├── docs/
@@ -349,11 +349,17 @@ Authentication and authorization:
   `404` for status, download and presigned-URL requests, so ids cannot be probed.
 - `POST /logout` deletes the server-side session, so a copied token stops working.
 - Passwords are stored only as **bcrypt** hashes (`$2b$12$...`); login returns the
-  same error for an unknown email and a wrong password.
+  same error for an unknown email and a wrong password, and hashes the password
+  against a dummy hash when the account does not exist, so response time does not
+  reveal which emails are registered.
+- Emails are compared lowercase; `init_db()` normalises any pre-existing
+  mixed-case rows with `UPDATE students SET email = lower(email)` at startup.
 - Admin statistics require `X-Admin-Token`, compared with `hmac.compare_digest`.
 - Uploads are classified from the file bytes (`%PDF-`, PNG signature, JPEG
   `FF D8 FF`), not the browser-supplied MIME type. Unknown bytes are rejected
   with `415`; a declared type that contradicts the bytes is rejected with `400`.
+  Only `MAX_SIZE + 1` bytes are read, so an oversized upload is rejected with
+  `413` without being loaded into memory.
 - Credentials are **required at startup** (no fallback defaults): a missing
   environment variable stops the app instead of silently using a dev value.
   `.env.example` lists every required key; `.env` is git-ignored and untracked.
@@ -363,9 +369,12 @@ Authentication and authorization:
 - Kubernetes credentials come from `ConfigMap`/`Secret` objects — no secret
   material in manifests or git.
 
-`docs/security-probe.txt` records the 25-check authorization probe against the
+`docs/security-probe.txt` records the 27-check authorization probe against the
 deployed build (anonymous `401`, cross-student `403`/`404`, forged `student_id`
-`403`, MIME spoofing `400`/`415`, token revocation `401`).
+`403`, MIME spoofing `400`/`415`, oversized upload `413`, mixed-case login,
+token revocation `401`). `docs/login-timing.txt` records the measured login
+latency for an unknown email versus a wrong password: the medians agree within
+10 % because both paths run bcrypt.
 
 Known limitations, stated rather than hidden:
 
@@ -375,6 +384,9 @@ Known limitations, stated rather than hidden:
 - A presigned URL is time-limited but grants access to anyone who holds it.
 - `/login` has no rate limiting; bcrypt cost slows guessing but does not stop a
   request flood.
+- `POST /register` answers `409` for an email that is already taken, so
+  registration can be used to test whether an address has an account. Login
+  itself is kept timing-neutral; registration is not.
 - There is no password reset or multi-factor authentication.
 
 ## Roadmap

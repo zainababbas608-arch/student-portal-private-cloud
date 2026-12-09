@@ -14,7 +14,8 @@ This checklist is the last pass before submission. Each item is either verified 
 | Kubernetes manifests | `k8s/` (postgres, minio, app deployment, app service) | ✅ |
 | Load test (authenticated task mix) | `loadtest/locustfile.py` | ✅ |
 | Seed script | `scripts/seed.py` | ✅ |
-| Authorization probe | `scripts/security_probe.py` + `docs/security-probe.txt` (25/25) | ✅ |
+| Authorization probe | `scripts/security_probe.py` + `docs/security-probe.txt` (27/27) | ✅ |
+| Login-timing evidence | `docs/login-timing.txt` (unknown vs wrong-password medians within 10 %) | ✅ |
 | License | `LICENSE` (MIT) | ✅ |
 | Screenshots, indexed | `screenshots/` + `NAMING_MAP.md` | ✅ |
 | Architecture diagram | `screenshots/phase12/phase12_architecture-diagram.png` | ✅ |
@@ -65,7 +66,7 @@ Invoke-RestMethod -Headers $headers http://localhost:8080/applications   # -> []
 
 # Full authorization probe (two students, ownership, MIME, admin token, logout)
 $env:PORTAL_ADMIN_TOKEN = '<admin token>'
-python scripts/security_probe.py   # -> 25/25 checks passed
+python scripts/security_probe.py   # -> 27/27 checks passed
 ```
 
 - [x] `/health` returns 200
@@ -74,7 +75,7 @@ python scripts/security_probe.py   # -> 25/25 checks passed
 - [x] Anonymous `/applications`, `/status/{id}`, `/me` and document download return `401`
 - [x] A bearer token returns only the caller's rows
 - [x] Another student's application/document returns `403` or `404`, never data
-- [x] `scripts/security_probe.py` reports 25/25 checks passed
+- [x] `scripts/security_probe.py` reports 27/27 checks passed
 - [x] Upload bytes are sniffed: HTML as `image/png` → `415`, PNG as `application/pdf` → `400`
 - [x] Presigned document URL requires the owner's token and expires after one hour
 
@@ -134,12 +135,14 @@ python scripts/security_probe.py   # -> 25/25 checks passed
 - [x] `app/config.py` has **no fallback credentials**; a missing variable stops startup
 - [x] `.env.example` lists every required key with placeholder values
 - [x] Passwords hashed with bcrypt (cost 12), verified by SQL query
-- [x] No account enumeration on login
+- [x] No account enumeration on login (same error **and** same bcrypt cost for unknown emails)
 - [x] Session tokens: 32-byte random, only SHA-256 digest stored, 12-hour expiry
+- [x] Pre-existing mixed-case emails normalised by `init_db()` (`UPDATE students SET email = lower(email)`)
 - [x] `sessions` row is deleted by `POST /logout`
 - [x] Every data endpoint requires `Authorization: Bearer`
 - [x] Ownership enforced in SQL, not from client-supplied ids
 - [x] Upload type sniffed from bytes; declared-type mismatch rejected
+- [x] Oversized upload rejected with `413` after reading only `MAX_SIZE + 1` bytes
 - [x] Admin token compared with `hmac.compare_digest`
 - [x] Container runs as non-root UID 10001
 - [x] `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy` headers set
@@ -187,3 +190,5 @@ Be ready to answer:
 13. How do you know the uploaded file is really a PNG, and why not trust `Content-Type`?
 14. Why did a 1 s liveness timeout restart healthy pods, and what did you change?
 15. What is the remaining security risk of keeping the token in `localStorage`?
+16. An unknown email still takes about as long as a wrong password — why, and what would happen if it did not?
+17. What happens to accounts created before e-mail lookup became lowercase?

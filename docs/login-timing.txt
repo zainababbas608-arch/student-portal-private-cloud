@@ -1,0 +1,4 @@
+unknown email   median  1248.3 ms  min  1104.7  max  1417.2
+wrong password  median  1203.3 ms  min  1135.0  max  1390.2
+ratio of medians: 1.04
+>72-byte password -> 401 in 1198.6 ms (expect 401, not 500)

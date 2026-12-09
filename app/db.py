@@ -41,6 +41,16 @@ CREATE INDEX IF NOT EXISTS sessions_student_idx ON sessions (student_id);
 CREATE INDEX IF NOT EXISTS sessions_expiry_idx ON sessions (expires_at);
 """
 
+# Login lowercases the email before lookup, so any row written by an earlier
+# build with capitals must be normalised once. Idempotent: it only touches rows
+# that differ, and a second replica starting concurrently updates nothing.
+# If a legacy database holds two addresses that differ only by case, this raises
+# a unique violation; merge those rows manually before starting this build.
+NORMALISE_EMAILS = """
+UPDATE students SET email = lower(email) WHERE email <> lower(email);
+"""
+
 def init_db():
     with pool.connection() as conn:
         conn.execute(SCHEMA)
+        conn.execute(NORMALISE_EMAILS)

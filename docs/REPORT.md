@@ -146,10 +146,15 @@ checks it on every data endpoint.
 - `POST /logout` deletes the session row, so a copied token stops working.
 - The admin header is compared with `hmac.compare_digest` instead of `!=`.
 - Passwords remain bcrypt cost-12 hashes (`$2b$12$…`); login returns the same
-  error for an unknown email and a wrong password.
+  error for an unknown email and a wrong password, and when the email is unknown
+  it still runs `bcrypt.checkpw` against a dummy hash, so response time does not
+  disclose which accounts exist. Emails are stored lowercase; `init_db()`
+  normalises any pre-existing mixed-case rows at startup.
 - Uploads are classified from their bytes (`%PDF-`, `\x89PNG\r\n\x1a\n`,
-  `\xff\xd8\xff`), not from the browser-supplied MIME type. Unknown bytes return
-  `415`; a declared type that contradicts the bytes returns `400`.
+  `\xff\xd8\xff`), not from the browser-supplied MIME type. Only 5 MB + 1 byte is
+  read, so an oversized file is rejected with `413` before it is held in memory.
+  Unknown bytes return `415`; a declared type that contradicts the bytes returns
+  `400`.
 - Configuration has no fallback credentials: every value is required, and a
   missing environment variable prevents startup. `.env.example` documents the
   keys and `.env` remains git-ignored and untracked.
@@ -157,17 +162,19 @@ checks it on every data endpoint.
   `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY` and
   `Referrer-Policy: no-referrer`.
 
-The ownership rules were exercised against the deployed build by a 25-check
+The ownership rules were exercised against the deployed build by a 27-check
 probe covering anonymous access, cross-student reads and writes, MIME spoofing,
-the admin token and logout revocation; all 25 checks passed
-(`docs/security-probe.txt`).
+oversized uploads, mixed-case login, the admin token and logout revocation; all
+27 checks passed (`docs/security-probe.txt`).
 
 **Limitations.** Traffic inside the cluster is plain HTTP; TLS termination is out
 of scope for this lab. The browser stores the bearer token in `localStorage`, so
 the design depends on the absence of XSS — an `HttpOnly` cookie with CSRF
 protection would be stronger. Presigned URLs are time-limited but bearer-style,
-`/login` has no rate limiting, and there is no password reset or MFA. These are
-stated as residual risks, not claimed as solved.
+`/login` has no rate limiting, and there is no password reset or MFA.
+Registration returns `409` for an email that is already taken, so it can be used
+to test whether an address has an account even though login is kept
+timing-neutral. These are stated as residual risks, not claimed as solved.
 
 ### 3.3 Containerisation
 
@@ -286,7 +293,7 @@ Experiment 3 deserves a note: freezing PID 1 with `SIGSTOP` was attempted first,
 
 ### 4.8 Experiment D — access control and authenticated load
 
-The authorization rules were exercised on the deployed image with a 25-check
+The authorization rules were exercised on the deployed image with a 27-check
 probe (`docs/security-probe.txt`), not inferred from the source. It creates two
 independent students and confirms that:
 
@@ -300,10 +307,21 @@ independent students and confirms that:
 - HTML bytes declared as `image/png` return `415`, PNG bytes declared as
   `application/pdf` return `400`, and PNG bytes declared as
   `application/octet-stream` are accepted as PNG;
+- a 5 MB + 1 byte upload returns `413`;
+- an account registered as `Probe.Mixed.…@Example.COM` can sign in with the
+  lowercase address;
 - an absent or wrong admin token returns `401`, the correct token returns `200`;
 - logout makes A's token return `401` while B's token still works.
 
-All 25 checks passed.
+All 27 checks passed. Separately, ten interleaved logins with an unknown email
+and ten with a known email plus a wrong password gave medians of 1.25 s and
+1.20 s (ratio 1.04); the earlier build answered unknown emails almost instantly
+because it skipped bcrypt. The measurement is in `docs/login-timing.txt`.
+
+The legacy-email migration was also exercised end to end: a row inserted
+directly into PostgreSQL as `Legacy.Case.Probe@Example.COM` was lowercased by
+`init_db()` when the replacement pod started, and then logged in with the
+lowercase address.
 
 The authenticated task mix was then re-run at 100 users for 150 s with a 2
 users/s ramp: **41.1 RPS, 6,161 requests, 0 failures, p50 12 ms, p95 320 ms,
@@ -377,9 +395,12 @@ imports them directly.
 | PowerShell 5.1 does not parse some JSON patch quoting | Used `--patch-file` with a JSON file | Keep complex patches in files, not inline strings |
 | HPA scaled to 5 replicas and stayed there briefly after load stopped | Waited for the scale-down stabilization window / removed the HPA for the idle capture | Autoscalers have hysteresis by design; plan around it when capturing evidence |
 | Image pull behaviour with a locally built image | `minikube image load` and `imagePullPolicy: IfNotPresent` | Local clusters need an explicit image-loading step |
-| Early API trusted a client-supplied `student_id` and returned every application | Added opaque session tokens and SQL ownership checks, then proved the rules with a 25-check probe | A login endpoint that returns an id protects nothing; authorization must be enforced on every request |
+| Early API trusted a client-supplied `student_id` and returned every application | Added opaque session tokens and SQL ownership checks, then proved the rules with a 27-check probe | A login endpoint that returns an id protects nothing; authorization must be enforced on every request |
 | A 1 s liveness timeout restarted healthy pods during a login burst | Added a startup probe and raised readiness/liveness timeouts to 3 s/5 s | Probe timeouts must exceed worst-case handler latency under CPU throttling |
 | Docker reused a cached `COPY app` layer, deploying a stale image | Rebuilt with `--no-cache` and verified the file inside the image before rollout | Verify the artefact, not just the build exit code |
+| Login skipped bcrypt for unknown emails, leaking account existence by response time | Always verify against a dummy bcrypt hash when no row matches | An identical error message is not enough; the timing must be identical too |
+| `file.file.read()` buffered the whole upload before the 5 MB check | Read `MAX_SIZE + 1` bytes | Validate a limit without first allocating past it |
+| Login lowercased the email while old rows kept capitals | Normalised emails at startup with an idempotent `UPDATE` | A lookup rule change is a data migration, not just a code change |
 
 ---
 
@@ -405,7 +426,7 @@ The most important engineering result is the identification of CPU requests as t
 
 Every screenshot is listed with its content and status in [`screenshots/NAMING_MAP.md`](../screenshots/NAMING_MAP.md). The report refers to the files by name; the naming convention is `phase##_descriptive-name.png` inside `screenshots/phase##/`.
 
-Text evidence: [`security-probe.txt`](security-probe.txt) records the 25 authorization checks against the deployed build, and [`checklist.md`](checklist.md) lists the commands and expected values for the demonstration.
+Text evidence: [`security-probe.txt`](security-probe.txt) records the 27 authorization, upload, login and revocation checks against the deployed build, [`login-timing.txt`](login-timing.txt) records the login-timing measurement, and [`checklist.md`](checklist.md) lists the commands and expected values for the demonstration.
 
 ## Appendix B — Reproduction summary
 

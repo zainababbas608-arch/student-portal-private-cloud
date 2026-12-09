@@ -120,6 +120,13 @@ def register(payload: RegisterIn):
     return _session_response(row[0], row[1], row[2])
 
 
+# bcrypt hash of a value nobody knows. Verified when the email does not exist so
+# a failed login costs the same time whether or not the account is registered.
+_DUMMY_HASH = (
+    b"$2b$12$CGyS8EAmZoehh4XDyL4FUOr3dspA1iqolS3bztsg/ZOalQatYmMTW"
+)
+
+
 @app.post("/login")
 def login(payload: LoginIn):
     with pool.connection() as conn:
@@ -127,7 +134,17 @@ def login(payload: LoginIn):
             "SELECT id, name, email, password_hash FROM students WHERE email = %s",
             (payload.email.lower(),),
         ).fetchone()
-    if not row or not bcrypt.checkpw(payload.password.encode(), row[3].encode()):
+
+    password = payload.password.encode()
+    if len(password) > 72:
+        # Registration rejects >72 bytes, so no stored password can match. Still
+        # run one bcrypt check so a long password is not an oracle by timing.
+        bcrypt.checkpw(b"invalid-password", _DUMMY_HASH)
+        raise HTTPException(401, "Invalid email or password")
+
+    stored = row[3].encode() if row else _DUMMY_HASH
+    matched = bcrypt.checkpw(password, stored)
+    if not row or not matched:
         raise HTTPException(401, "Invalid email or password")
     return _session_response(row[0], row[1], row[2])
 
@@ -209,7 +226,9 @@ def upload_document(
         # 404 rather than 403 so IDs cannot be probed.
         raise HTTPException(404, "Application not found")
 
-    data = file.file.read()
+    # Read one byte past the limit: a larger file is rejected without ever
+    # holding it in memory (the upload is spooled to disk by Starlette).
+    data = file.file.read(MAX_SIZE + 1)
     if len(data) > MAX_SIZE:
         raise HTTPException(413, "File exceeds 5 MB limit")
 

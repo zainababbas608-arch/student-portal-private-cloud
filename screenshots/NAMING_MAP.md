@@ -138,4 +138,5 @@ Viva rehearsal (Day 26) is live practice, not a screenshot deliverable.
 | `docs/REPORT.docx` | Word version of the same report |
 | `docs/checklist.md` | Submission and demonstration checklist with commands and expected values |
 | `docs/portal-ui.png` | Screenshot of the signed-in student interface (Figure 2 of the report) |
-| `docs/security-probe.txt` | Output of `scripts/security_probe.py`: 25/25 authorization, MIME, admin and logout checks |
+| `docs/security-probe.txt` | Output of `scripts/security_probe.py`: 27/27 authorization, MIME, upload-size, login and logout checks |
+| `docs/login-timing.txt` | Login latency for an unknown email versus a wrong password (medians within 10 %) |

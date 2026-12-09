@@ -3,9 +3,9 @@ PASS register B  [201]
 PASS A creates application  [201]
 PASS A uploads a document  [201]
 PASS anonymous /applications -> 401  [401]
-PASS anonymous /status/13 -> 401  [401]
+PASS anonymous /status/17 -> 401  [401]
 PASS anonymous /me -> 401  [401]
-PASS anonymous /documents/16/download -> 401  [401]
+PASS anonymous /documents/22/download -> 401  [401]
 PASS B's list hides A's application
 PASS B cannot filter by A's student_id -> 403  [403]
 PASS B cannot read A's application status -> 404  [404]
@@ -16,6 +16,8 @@ PASS B cannot upload to A's application -> 404  [404]
 PASS HTML bytes declared as image/png -> 415  [415]
 PASS PNG bytes declared as application/pdf -> 400  [400]
 PASS detected type overrides octet-stream -> 201  [201]
+PASS upload larger than 5 MB -> 413  [413]
+PASS mixed-case registration logs in lowercase  [201/200]
 PASS admin without token -> 401  [401]
 PASS admin with wrong token -> 401  [401]
 PASS admin with correct token -> 200  [200]
@@ -24,4 +26,4 @@ PASS A's token works no more -> 401  [401]
 PASS B's token still valid -> 200  [200]
 PASS register response contains no password
 
-25/25 checks passed
+27/27 checks passed
