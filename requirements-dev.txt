@@ -1,0 +1,4 @@
+# Development-only dependencies (not installed in the Docker image).
+# Used by scripts/make_summary_docx.py to build docs/SUMMARY.docx.
+python-docx==1.2.0
+pillow>=10.0
