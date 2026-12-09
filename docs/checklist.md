@@ -12,8 +12,10 @@ This checklist is the last pass before submission. Each item is either verified 
 | Application source | `app/` | ✅ |
 | Dockerfile (multi-stage) | `Dockerfile` | ✅ |
 | Kubernetes manifests | `k8s/` (postgres, minio, app deployment, app service) | ✅ |
-| Load test | `loadtest/locustfile.py` | ✅ |
+| Load test (authenticated task mix) | `loadtest/locustfile.py` | ✅ |
 | Seed script | `scripts/seed.py` | ✅ |
+| Authorization probe | `scripts/security_probe.py` + `docs/security-probe.txt` (25/25) | ✅ |
+| License | `LICENSE` (MIT) | ✅ |
 | Screenshots, indexed | `screenshots/` + `NAMING_MAP.md` | ✅ |
 | Architecture diagram | `screenshots/phase12/phase12_architecture-diagram.png` | ✅ |
 | Report (Markdown) | `docs/REPORT.md` | ✅ |
@@ -27,7 +29,7 @@ Run these from the project root. Expected values are in brackets.
 
 ```powershell
 kubectl get nodes                 # [minikube  Ready  control-plane]
-kubectl get pods                  # [locust, minio, postgres-0, 2x student-portal  Running]
+kubectl get pods                  # [locust, minio, postgres-0, student-portal x2-5 (HPA)  Running]
 kubectl get deploy,statefulset    # [student-portal 2/2, minio 1/1, postgres 1/1]
 kubectl get pvc                   # [data-postgres-0 Bound, minio-data Bound]
 kubectl get hpa                   # [student-portal  cpu: <target>/60%  2  5]
@@ -53,12 +55,28 @@ kubectl exec deploy/locust -- python -c "import urllib.request; [print(urllib.re
 # Admin endpoint is protected
 kubectl exec deploy/locust -- python -c "import urllib.request; urllib.request.urlopen('http://student-portal/admin/stats')"
 # -> HTTP 401 without the token
+
+# Access control: data endpoints need a session token
+$body = @{ name='Demo Student'; email="demo.$([int](Get-Date -UFormat %s))@example.com"; password='demo-pass-123' } | ConvertTo-Json
+$session = Invoke-RestMethod -Method Post http://localhost:8080/register -ContentType application/json -Body $body
+$headers = @{ Authorization = "Bearer $($session.token)" }
+Invoke-RestMethod -Headers $headers http://localhost:8080/applications   # -> [] (own rows only)
+(Invoke-WebRequest http://localhost:8080/applications).StatusCode        # -> 401 without the token
+
+# Full authorization probe (two students, ownership, MIME, admin token, logout)
+$env:PORTAL_ADMIN_TOKEN = '<admin token>'
+python scripts/security_probe.py   # -> 25/25 checks passed
 ```
 
 - [x] `/health` returns 200
 - [x] `/instance` returns different pod hostnames across calls
 - [x] `/admin/stats` rejects requests without `X-Admin-Token`
-- [x] Presigned document URL works while the object exists
+- [x] Anonymous `/applications`, `/status/{id}`, `/me` and document download return `401`
+- [x] A bearer token returns only the caller's rows
+- [x] Another student's application/document returns `403` or `404`, never data
+- [x] `scripts/security_probe.py` reports 25/25 checks passed
+- [x] Upload bytes are sniffed: HTML as `image/png` → `415`, PNG as `application/pdf` → `400`
+- [x] Presigned document URL requires the owner's token and expires after one hour
 
 ## 4. Persistence and recovery
 
@@ -92,6 +110,9 @@ kubectl exec deploy/locust -- python -c "import urllib.request; urllib.request.u
 - [x] Maximum stable tested: 200 users, 99.1 RPS, 16,515 requests, 0 failures
 - [x] Response-time charts captured for each run
 - [x] Report claims only measured load (no 500-user figure)
+- [x] The 25–200 user table is labelled as the pre-authentication build
+- [x] Authenticated re-run: 100 users, 41.1 RPS, 6,161 requests, 0 failures, HPA 2 → 5
+- [x] Login cost measured separately (bcrypt p50 2.5 s during the ramp)
 
 ## 8. Fault tolerance
 
@@ -101,7 +122,7 @@ kubectl exec deploy/locust -- python -c "import urllib.request; urllib.request.u
 | Keep serving during pod replacement | ✅ 16/16 requests HTTP 200 |
 | Liveness probe restarts unhealthy container | ✅ `RESTARTS` incremented, rollout restored |
 | Database pod restart | ✅ records intact on PVC |
-| Scale-down under traffic | ✅ 12/12 requests HTTP 200 |
+| Scale-down under traffic | ✅ 6/6 requests HTTP 200 before and after |
 | Restore backup into fresh database | ✅ counts and record contents match |
 
 ## 9. Security hygiene
@@ -110,10 +131,19 @@ kubectl exec deploy/locust -- python -c "import urllib.request; urllib.request.u
 - [x] `git ls-files .env` returns nothing
 - [x] `git log --all --full-history -- .env` returns nothing
 - [x] No secrets in manifests; Secret objects are created imperatively
+- [x] `app/config.py` has **no fallback credentials**; a missing variable stops startup
+- [x] `.env.example` lists every required key with placeholder values
 - [x] Passwords hashed with bcrypt (cost 12), verified by SQL query
 - [x] No account enumeration on login
-- [x] Upload MIME and size validation
-- [x] Admin endpoint token-protected
+- [x] Session tokens: 32-byte random, only SHA-256 digest stored, 12-hour expiry
+- [x] `sessions` row is deleted by `POST /logout`
+- [x] Every data endpoint requires `Authorization: Bearer`
+- [x] Ownership enforced in SQL, not from client-supplied ids
+- [x] Upload type sniffed from bytes; declared-type mismatch rejected
+- [x] Admin token compared with `hmac.compare_digest`
+- [x] Container runs as non-root UID 10001
+- [x] `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy` headers set
+- [x] `requirements.txt` is UTF-8 (no UTF-16), pins a working set
 - [ ] Known defect: early screenshots `phase05_docker-run.png` and `phase05_minio-bucket.png` show local development credentials. They are local-only values. Do not reuse them; be ready to explain this in the viva.
 
 ## 10. Screenshot evidence
@@ -133,6 +163,8 @@ kubectl exec deploy/locust -- python -c "import urllib.request; urllib.request.u
 - [x] README roadmap marked complete
 - [x] README explains the NodePort limitation and the in-cluster testing approach
 - [x] `.gitignore` covers `.env`, `.venv/`, `__pycache__/`, `uploads/`, `*.pyc`
+- [x] `LICENSE` (MIT) present and detected by GitHub
+- [x] Repository description and topics set on GitHub
 - [x] Working tree clean after the final commit
 - [x] Pushed to the GitHub remote
 
@@ -150,3 +182,8 @@ Be ready to answer:
 8. What are the single-node limitations of this deployment?
 9. Where are credentials stored, and how do you prove `.env` was never committed?
 10. Which load was actually achieved, and why is that number defensible?
+11. Login returns a token — what stops me from reading another student's document with a guessed id?
+12. Why store only a SHA-256 digest of the session token instead of the token itself?
+13. How do you know the uploaded file is really a PNG, and why not trust `Content-Type`?
+14. Why did a 1 s liveness timeout restart healthy pods, and what did you change?
+15. What is the remaining security risk of keeping the token in `localStorage`?

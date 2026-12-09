@@ -49,8 +49,8 @@ The portal itself is intentionally simple; the focus of the lab is the cloud env
 | Application | FastAPI + Uvicorn | REST API, auto-generated OpenAPI docs |
 | Database | PostgreSQL 16 | Students, applications, document metadata |
 | Object storage | MinIO | Uploaded documents (PDF/PNG/JPEG) |
-| Configuration | pydantic-settings + `.env` | No hard-coded credentials |
-| Security | bcrypt | Password hashing (cost factor 12) |
+| Configuration | pydantic-settings + `.env` | Required values, no fallback credentials |
+| Security | bcrypt + opaque session tokens | Password hashing (cost 12), bearer-token authorization on every data endpoint |
 | Containerization | Docker | Reproducible application image |
 | Orchestration | Kubernetes (Minikube) | Deployments, Services, ConfigMaps, Secrets, PVCs |
 | Monitoring | Prometheus + Grafana | Cluster metrics, custom overview dashboard, bottleneck analysis |
@@ -58,21 +58,28 @@ The portal itself is intentionally simple; the focus of the lab is the cloud env
 
 ## API endpoints
 
-| Method | Path | Description | Status |
+| Method | Path | Description | Access |
 |---|---|---|---|
-| GET | `/` | Student-facing web interface (Jinja page + vanilla JS) | ✅ implemented |
-| GET | `/api` | Service metadata and links | ✅ implemented |
-| GET | `/health` | Liveness/readiness probe target | ✅ implemented |
-| GET | `/instance` | Returns container hostname (proves load balancing) | ✅ implemented |
-| POST | `/register` | Create student account (bcrypt-hashed password) | ✅ implemented |
-| POST | `/login` | Verify credentials | ✅ implemented |
-| POST | `/applications` | Submit a service application | ✅ implemented |
-| GET | `/applications` | List applications (optional `?student_id=`) | ✅ implemented |
-| POST | `/documents` | Upload a document to MinIO (PDF/PNG/JPEG, ≤5 MB) | ✅ implemented |
-| GET | `/documents/{id}/url` | Presigned download URL (1 hour) | ✅ implemented |
-| GET | `/documents/{id}/download` | Stream a document through the portal (works without exposing MinIO) | ✅ implemented |
-| GET | `/status/{id}` | Application status + attached documents | ✅ implemented |
-| GET | `/admin/stats` | Protected admin statistics (`X-Admin-Token`) | ✅ implemented |
+| GET | `/` | Student-facing web interface (Jinja page + vanilla JS) | public |
+| GET | `/api` | Service metadata and links | public |
+| GET | `/health` | Liveness/readiness probe target | public |
+| GET | `/instance` | Returns container hostname (proves load balancing) | public |
+| POST | `/register` | Create account (bcrypt-hashed password), returns a session token | public |
+| POST | `/login` | Verify credentials, returns a session token | public |
+| GET | `/me` | The student resolved from the bearer token | bearer |
+| POST | `/logout` | Revoke the current session server-side | bearer |
+| POST | `/applications` | Submit an application for the token owner | bearer |
+| GET | `/applications` | List the token owner's applications | bearer |
+| POST | `/documents` | Upload a document (bytes sniffed as PDF/PNG/JPEG, ≤5 MB) | bearer + owner |
+| GET | `/documents/{id}/url` | Presigned download URL (1 hour) | bearer + owner |
+| GET | `/documents/{id}/download` | Stream a document through the portal (MinIO stays private) | bearer + owner |
+| GET | `/status/{id}` | Application status + attached documents | bearer + owner |
+| GET | `/admin/stats` | Aggregate counts | `X-Admin-Token` |
+
+Send the token as `Authorization: Bearer <token>`. Request bodies and query
+strings never decide whose data is returned: the token does, and a mismatched
+`student_id` is rejected with `403`. Another student's application or document
+returns `404` so ids cannot be probed.
 
 Interactive API documentation is available at `/docs` while the app is running.
 
@@ -92,10 +99,13 @@ It covers the complete student flow against the same JSON API:
 - upload a PDF/PNG/JPEG document to an application
 - open an uploaded document through the portal
 
-The browser stores only the student id, name and email in `localStorage`; the password is
-never stored client-side. Document downloads are streamed by
-`GET /documents/{id}/download` so they work through the Service without exposing MinIO.
-The Swagger UI at `/docs` remains available for the API-level demonstration.
+The browser stores the session bearer token plus the student id, name and email in
+`localStorage`; the password is never stored client-side. The token is sent on every
+request, expires after 12 hours and is deleted server-side on sign-out. Downloads are
+streamed by `GET /documents/{id}/download` (with the token) so they work through the
+Service without exposing MinIO. The Swagger UI at `/docs` remains available for the
+API-level demonstration: use `POST /login`, copy the returned token, then click
+**Authorize** and paste it.
 
 ## Database schema
 
@@ -103,6 +113,7 @@ The Swagger UI at `/docs` remains available for the API-level demonstration.
 students      (id, name, email UNIQUE, password_hash, created_at)
 applications  (id, student_id → students.id, full_name, program, status, created_at)
 documents     (id, application_id → applications.id, object_key, uploaded_at)
+sessions      (token_hash PK, student_id → students.id, created_at, expires_at)
 ```
 
 Schema is created idempotently at application startup (`app/db.py`).
@@ -112,8 +123,9 @@ Schema is created idempotently at application startup (`app/db.py`).
 ```
 .
 ├── app/
-│   ├── config.py           # Environment-based settings (pydantic-settings)
+│   ├── config.py           # Required environment settings (pydantic-settings)
 │   ├── db.py               # PostgreSQL connection pool + schema DDL
+│   ├── auth.py             # Session tokens, bearer dependency, constant-time admin check
 │   ├── storage.py          # MinIO client: bucket, upload, download, presigned URLs
 │   ├── templates/          # Jinja page for the student interface
 │   ├── static/             # CSS and vanilla JavaScript for the interface
@@ -124,7 +136,8 @@ Schema is created idempotently at application startup (`app/db.py`).
 │   ├── app-deployment.yaml # 2 replicas, probes, resources, env from ConfigMap/Secret
 │   └── app-service.yaml    # NodePort Service (80 → 30080)
 ├── scripts/
-│   └── seed.py             # Demo students + applications
+│   ├── seed.py             # Demo students + applications
+│   └── security_probe.py   # 25-check authorization/MIME/admin probe
 ├── loadtest/
 │   └── locustfile.py       # Locust task mix used for all load tests
 ├── docs/
@@ -132,9 +145,11 @@ Schema is created idempotently at application startup (`app/db.py`).
 │   ├── REPORT.docx         # Word version of the report
 │   └── checklist.md        # Final submission/demo checklist
 ├── screenshots/            # Evidence, indexed in screenshots/NAMING_MAP.md
-├── Dockerfile              # Multi-stage build
+├── Dockerfile              # Multi-stage build, runs as non-root UID 10001
+├── LICENSE                 # MIT
 ├── .dockerignore
-├── requirements.txt        # Pinned dependencies (pip freeze)
+├── requirements.txt        # Pinned dependencies (UTF-8, pip freeze)
+├── .env.example            # Required keys, placeholder values
 ├── .env                    # Local secrets — NEVER committed
 └── .gitignore
 ```
@@ -173,13 +188,15 @@ docker run -d --name portal-minio `
   bitnamilegacy/minio:2025.7.23-debian-12-r5
 
 # 4. Configuration
-#    Create .env in the project root:
+#    Copy .env.example to .env and fill in every key. All values are required;
+#    the app refuses to start rather than falling back to a built-in default.
+#    The values below are for this local, disposable lab only:
 #    DATABASE_URL=postgresql://postgres:devpass@localhost:5432/portal
 #    MINIO_ENDPOINT=localhost:9000
 #    MINIO_ACCESS_KEY=devadmin
 #    MINIO_SECRET_KEY=devpass123
 #    MINIO_BUCKET=documents
-#    ADMIN_TOKEN=dev-admin-token
+#    ADMIN_TOKEN=replace-with-a-long-random-value
 
 # 5. Run
 uvicorn app.main:app --port 5000
@@ -204,8 +221,10 @@ kubectl create secret generic portal-secrets `
   --from-literal=DATABASE_URL=postgresql://postgres:devpass@postgres:5432/portal `
   --from-literal=MINIO_ACCESS_KEY=devadmin `
   --from-literal=MINIO_SECRET_KEY=devpass123 `
-  --from-literal=ADMIN_TOKEN=dev-admin-token
+  --from-literal=ADMIN_TOKEN=replace-with-a-long-random-value
 
+#    The devpass/devpass123 values are disposable local-lab credentials.
+#    Replace them (and ADMIN_TOKEN) before using this anywhere else.
 kubectl create secret generic postgres-secret --from-literal=POSTGRES_PASSWORD=devpass
 kubectl create secret generic minio-secret `
   --from-literal=MINIO_ROOT_USER=devadmin `
@@ -277,11 +296,17 @@ binding constraint, which explains the latency growth in the load tests.
 ## Load testing
 
 ```powershell
+kubectl create configmap locustfile --from-file=locustfile.py=loadtest/locustfile.py
 kubectl create deployment locust --image=locustio/locust:latest
-kubectl cp loadtest/locustfile.py default/<locust-pod>:/mnt/locust/locustfile.py
-kubectl port-forward pod/<locust-pod> 8089:8089
+# mount the ConfigMap at /mnt/locust and run:
+#   locust -f /mnt/locust/locustfile.py --host http://student-portal
+kubectl port-forward deploy/locust 8089:8089
 # open http://localhost:8089, host = http://student-portal
 ```
+
+The Locust file signs each virtual user in once (`POST /login`) and sends the
+resulting bearer token on the protected tasks, so the measured traffic matches
+what the application actually accepts.
 
 Measured results (task mix: `/health` 5, `/applications` 3, `/instance` 2, `/status/1` 1):
 
@@ -293,21 +318,64 @@ Measured results (task mix: `/health` 5, `/applications` 3, `/instance` 2, `/sta
 | 200 | 99.1 | 16,515 | 0 | 7 ms | 52 ms | 190 ms |
 
 200 users is the maximum stable load actually tested; no higher figure is claimed.
-Throughput scales almost linearly with users while median latency stays at 6–7 ms.
-The full discussion is in [`docs/REPORT.md`](docs/REPORT.md), and the submission
-checklist is in [`docs/checklist.md`](docs/checklist.md).
+These four runs were taken on Day 19–20, **before** session authentication was
+added, when the task mix used the then-public endpoints. After access control
+landed, the same authenticated mix was re-run at 100 users for 150 s:
+
+| Users | RPS | Requests | Failures | Median | p95 | p99 |
+|---|---|---|---|---|---|---|
+| 100 (authenticated) | 41.1 | 6,161 | 0 | 12 ms | 320 ms | 1.9 s |
+
+That run expanded from 2 to 5 replicas through the HPA and finished with zero
+restarts. `POST /login` is the expensive call (bcrypt cost 12): p50 2.5 s while
+the 100 users ramped in over 50 s, but no failures. An earlier attempt that
+spawned 100 users in 20 s saturated both 500m CPU limits and a 1 s liveness
+timeout restarted healthy pods; the probes now use a 5 s timeout plus a startup
+probe. The full discussion is in [`docs/REPORT.md`](docs/REPORT.md), and the
+submission checklist is in [`docs/checklist.md`](docs/checklist.md).
 
 
 ## Security measures
 
-- Passwords stored only as **bcrypt** hashes (`$2b$12$...`), verified with constant-time comparison
-- Login returns an identical error for unknown email and wrong password (no account enumeration)
-- All credentials supplied via environment variables / `.env` — no secrets in source code
-- `.env`, `.venv/`, `__pycache__/`, and `uploads/` are git-ignored; `.env` has never been committed (verified with `git log --all --full-history -- .env`)
-- Admin endpoint protected by a bearer-style header token (`X-Admin-Token`)
-- Upload validation: MIME-type allow-list (PDF, PNG, JPEG) and 5 MB size cap
-- Kubernetes credentials injected from `ConfigMap`/`Secret` objects — no secret material in manifests or git
-- Document downloads via time-limited presigned URLs, not public bucket access
+Authentication and authorization:
+
+- `POST /register` and `POST /login` return an opaque **session bearer token**
+  (`secrets.token_urlsafe(32)`). Only its SHA-256 digest is stored, in the
+  `sessions` table, with a 12-hour expiry.
+- Every data endpoint requires `Authorization: Bearer <token>` and resolves the
+  caller from that token. A body/query `student_id` is never trusted; a
+  mismatched id returns `403`.
+- Applications and documents are filtered by owner. Another student's id returns
+  `404` for status, download and presigned-URL requests, so ids cannot be probed.
+- `POST /logout` deletes the server-side session, so a copied token stops working.
+- Passwords are stored only as **bcrypt** hashes (`$2b$12$...`); login returns the
+  same error for an unknown email and a wrong password.
+- Admin statistics require `X-Admin-Token`, compared with `hmac.compare_digest`.
+- Uploads are classified from the file bytes (`%PDF-`, PNG signature, JPEG
+  `FF D8 FF`), not the browser-supplied MIME type. Unknown bytes are rejected
+  with `415`; a declared type that contradicts the bytes is rejected with `400`.
+- Credentials are **required at startup** (no fallback defaults): a missing
+  environment variable stops the app instead of silently using a dev value.
+  `.env.example` lists every required key; `.env` is git-ignored and untracked.
+- The container runs as UID 10001 (non-root).
+- Responses set `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY` and
+  `Referrer-Policy: no-referrer`.
+- Kubernetes credentials come from `ConfigMap`/`Secret` objects — no secret
+  material in manifests or git.
+
+`docs/security-probe.txt` records the 25-check authorization probe against the
+deployed build (anonymous `401`, cross-student `403`/`404`, forged `student_id`
+`403`, MIME spoofing `400`/`415`, token revocation `401`).
+
+Known limitations, stated rather than hidden:
+
+- Traffic inside the cluster is plain HTTP; TLS termination is out of scope.
+- The browser keeps the bearer token in `localStorage`, which relies on there
+  being no XSS. An `HttpOnly` cookie with CSRF protection would be stronger.
+- A presigned URL is time-limited but grants access to anyone who holds it.
+- `/login` has no rate limiting; bcrypt cost slows guessing but does not stop a
+  request flood.
+- There is no password reset or multi-factor authentication.
 
 ## Roadmap
 

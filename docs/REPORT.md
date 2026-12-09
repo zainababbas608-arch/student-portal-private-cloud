@@ -12,7 +12,7 @@
 
 This report documents the design, implementation and evaluation of a small private cloud that hosts a Student Services Portal. The portal is a FastAPI application backed by PostgreSQL for structured records and MinIO for document storage, packaged as a Docker image and deployed on a single-node Kubernetes cluster created with Minikube. The work covers the full lifecycle required by the lab: environment verification, application development, containerisation, Kubernetes deployment with health probes and resource limits, persistent storage, backup and restore, manual and automatic scaling, monitoring with Prometheus and Grafana, load testing with Locust, and six fault-tolerance experiments.
 
-All figures in this report were measured on the running system. Load tests reached a stable 200 concurrent Locust users producing about 99 requests per second with a median response time of 7 ms and a 95th percentile of 52 ms, without errors during the measured window. The fault-tolerance experiments showed that Kubernetes replaced a deleted application pod without dropping requests through the Service, restarted an unhealthy container through its liveness probe, and preserved all database records across a database pod restart because the data lives on a PersistentVolumeClaim. The main limitation identified is that CPU requests, not CPU limits, become the binding constraint under load, which is expected on a single-node cluster with two application replicas.
+All figures in this report were measured on the running system. Load tests reached a stable 200 concurrent Locust users producing about 99 requests per second with a median response time of 7 ms and a 95th percentile of 52 ms, without errors during the measured window; those runs predate session authentication, and Section 4.8 reports a separate authenticated run at 100 users (41.1 requests per second, zero failures). The fault-tolerance experiments showed that Kubernetes replaced a deleted application pod without dropping requests through the Service, restarted an unhealthy container through its liveness probe, and preserved all database records across a database pod restart because the data lives on a PersistentVolumeClaim. The main limitation identified is that CPU requests, not CPU limits, become the binding constraint under load, which is expected on a single-node cluster with two application replicas.
 
 ---
 
@@ -63,7 +63,7 @@ The system has three tiers:
 1. A client sends `GET /health` or `GET /applications` to the `student-portal` Service.
 2. The Service (ClusterIP/NodePort, session affinity `None`) selects a ready pod from its endpoint list and forwards the request.
 3. The FastAPI pod queries PostgreSQL through `psycopg` for structured data.
-4. For document upload or download, the pod talks to the MinIO Service and either stores an object or returns a time-limited presigned URL.
+4. For document upload or download, the pod talks to the MinIO Service, either stores an object or streams it back through the API, and can also return a time-limited presigned URL to the authenticated owner.
 5. Prometheus scrapes kubelet, node-exporter, kube-state-metrics and the Kubernetes API; Grafana visualises the metrics.
 
 ### 2.3 Design decisions
@@ -97,21 +97,28 @@ sign-in, application submission, status viewing, document upload and document op
 
 The API exposes the following endpoints:
 
-| Method | Path | Behaviour |
-|---|---|---|
-| GET | `/` | Student-facing web interface (Jinja + vanilla JavaScript) |
-| GET | `/api` | Service metadata and links |
-| GET | `/health` | Returns `{"status":"healthy"}`; used by both probes |
-| GET | `/instance` | Returns the container hostname; used to prove load balancing |
-| POST | `/register` | Creates a student; password is bcrypt-hashed with cost 12 |
-| POST | `/login` | Verifies credentials; identical error for unknown email and wrong password |
-| POST | `/applications` | Creates an application record |
-| GET | `/applications` | Lists applications, optionally filtered by `student_id` |
-| POST | `/documents` | Validates MIME type and size (≤ 5 MB), uploads to MinIO |
-| GET | `/documents/{id}/url` | Returns a presigned URL valid for one hour |
-| GET | `/documents/{id}/download` | Streams the document through the portal (no direct MinIO exposure) |
-| GET | `/status/{id}` | Returns application status and attached documents |
-| GET | `/admin/stats` | Protected by `X-Admin-Token`; returns aggregate counts |
+| Method | Path | Behaviour | Access |
+|---|---|---|---|
+| GET | `/` | Student-facing web interface (Jinja + vanilla JavaScript) | public |
+| GET | `/api` | Service metadata and links | public |
+| GET | `/health` | Returns `{"status":"healthy"}`; used by both probes | public |
+| GET | `/instance` | Returns the container hostname; used to prove load balancing | public |
+| POST | `/register` | Creates a student (bcrypt cost 12) and returns a session token | public |
+| POST | `/login` | Verifies credentials; identical error for unknown email and wrong password | public |
+| GET | `/me` | Returns the student resolved from the token | bearer |
+| POST | `/logout` | Deletes the session server-side | bearer |
+| POST | `/applications` | Creates an application owned by the token holder | bearer |
+| GET | `/applications` | Lists only the token holder's applications | bearer |
+| POST | `/documents` | Sniffs the bytes as PDF/PNG/JPEG (≤ 5 MB) and uploads to MinIO | bearer + owner |
+| GET | `/documents/{id}/url` | Returns a presigned URL valid for one hour | bearer + owner |
+| GET | `/documents/{id}/download` | Streams the document through the portal (MinIO stays private) | bearer + owner |
+| GET | `/status/{id}` | Returns application status and attached documents | bearer + owner |
+| GET | `/admin/stats` | Aggregate counts | `X-Admin-Token` |
+
+The caller's identity comes from the bearer token, never from the request body
+or query string. A `student_id` that does not match the token returns `403`;
+another student's application or document returns `404`, so sequential ids
+cannot be used to discover data.
 
 The database schema is created idempotently at startup:
 
@@ -119,24 +126,52 @@ The database schema is created idempotently at startup:
 students      (id, name, email UNIQUE, password_hash, created_at)
 applications  (id, student_id → students.id, full_name, program, status, created_at)
 documents     (id, application_id → applications.id, object_key, uploaded_at)
+sessions      (token_hash PK, student_id → students.id, created_at, expires_at)
 ```
 
-### 3.2 Security
+### 3.2 Authentication and access control
 
-- Passwords are stored only as bcrypt hashes (`$2b$12$…`, 60 characters). A SQL check confirmed that the plaintext password does not appear in the table.
-- Login does not reveal whether an email exists.
-- All credentials arrive through environment variables sourced from Kubernetes Secrets or a local `.env`; `.env` is git-ignored and has never been committed.
-- The admin endpoint requires a token header.
-- Uploads are restricted by MIME type and size.
-- Downloads use presigned URLs instead of public bucket access; the web interface uses a
-  streaming download endpoint so MinIO never has to be exposed to the browser.
-- The web interface keeps only the student id, name and email in `localStorage` — never
-  the password or any token.
-- The application container runs as a non-root user in the final image stage.
+Login alone is not authorization, so the final build issues a session token and
+checks it on every data endpoint.
+
+- `POST /register` and `POST /login` return `secrets.token_urlsafe(32)`. Only the
+  SHA-256 digest is stored in `sessions`, together with the student id and a
+  12-hour expiry; a database dump therefore does not contain usable tokens.
+- A FastAPI dependency resolves the caller from `Authorization: Bearer <token>`
+  and rejects missing, malformed or expired tokens with `401`.
+- Ownership is enforced in SQL, not in the client: `WHERE student_id = %s` for
+  applications and a join through `applications` for documents. A mismatched
+  `student_id` in a body or query is rejected with `403`; another student's
+  record returns `404` so ids cannot be enumerated.
+- `POST /logout` deletes the session row, so a copied token stops working.
+- The admin header is compared with `hmac.compare_digest` instead of `!=`.
+- Passwords remain bcrypt cost-12 hashes (`$2b$12$…`); login returns the same
+  error for an unknown email and a wrong password.
+- Uploads are classified from their bytes (`%PDF-`, `\x89PNG\r\n\x1a\n`,
+  `\xff\xd8\xff`), not from the browser-supplied MIME type. Unknown bytes return
+  `415`; a declared type that contradicts the bytes returns `400`.
+- Configuration has no fallback credentials: every value is required, and a
+  missing environment variable prevents startup. `.env.example` documents the
+  keys and `.env` remains git-ignored and untracked.
+- The runtime image switches to UID 10001 (`appuser`), and responses set
+  `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY` and
+  `Referrer-Policy: no-referrer`.
+
+The ownership rules were exercised against the deployed build by a 25-check
+probe covering anonymous access, cross-student reads and writes, MIME spoofing,
+the admin token and logout revocation; all 25 checks passed
+(`docs/security-probe.txt`).
+
+**Limitations.** Traffic inside the cluster is plain HTTP; TLS termination is out
+of scope for this lab. The browser stores the bearer token in `localStorage`, so
+the design depends on the absence of XSS — an `HttpOnly` cookie with CSRF
+protection would be stronger. Presigned URLs are time-limited but bearer-style,
+`/login` has no rate limiting, and there is no password reset or MFA. These are
+stated as residual risks, not claimed as solved.
 
 ### 3.3 Containerisation
 
-A multi-stage Dockerfile builds dependencies in a builder stage and copies only the installed packages and application code into the runtime stage. The resulting `student-portal:1.0` image is 266 MB on disk. The image is loaded into Minikube with `minikube image load`, so the cluster does not need a registry.
+A multi-stage Dockerfile builds dependencies in a builder stage and copies only the installed packages and application code into the runtime stage. The resulting `student-portal:1.0` image is 269 MB on disk. The image is loaded into Minikube with `minikube image load`, so the cluster does not need a registry.
 
 ### 3.4 Kubernetes deployment
 
@@ -144,7 +179,7 @@ Deployed objects:
 
 | Object | Kind | Key settings |
 |---|---|---|
-| `student-portal` | Deployment | 2 replicas, RollingUpdate, liveness/readiness on `/health`, 100m/128Mi requests, 500m/512Mi limits |
+| `student-portal` | Deployment | 2 replicas, RollingUpdate, startup/readiness/liveness on `/health` (5 s liveness timeout), 100m/128Mi requests, 500m/512Mi limits |
 | `student-portal` | Service | NodePort 80 → 30080, session affinity `None` |
 | `postgres` | StatefulSet + headless Service | 1 replica, `data-postgres-0` PVC 1 GiB, `pg_isready` readiness probe |
 | `minio` | Deployment + PVC + Service | 1 GiB PVC, `/minio/health/ready` probe, `Recreate` strategy |
@@ -211,6 +246,11 @@ The gap between "percent of requests" and "percent of limits" is the key finding
 
 Locust ran inside the cluster and targeted `http://student-portal`, so traffic passed through the Service and both replicas. The task mix was `/health` weight 5, `/applications` weight 3, `/instance` weight 2 and `/status/1` weight 1. Each run was allowed to reach a steady state before the statistics were captured.
 
+**Timing note.** The four runs below were taken on Day 19–20, before session
+authentication existed, when `/applications` and `/status` were public. They are
+kept as the historical capacity baseline. Section 4.8 reports a re-run of the
+same mix against the authenticated build.
+
 | Run | Users | Duration | Requests | Failures | RPS at capture | Median | 95th pct | 99th pct | Average | Max |
 |---|---|---|---|---|---|---|---|---|---|---|
 | Baseline | 25 | ~2 min | 1,398 | 1 (0.07 %) | 12.4 | 5 ms | 9 ms | 31 ms | 7.34 ms | — |
@@ -244,6 +284,46 @@ Experiment 3 deserves a note: freezing PID 1 with `SIGSTOP` was attempted first,
 
 **Evidence:** `phase11_pod-deleted.png`, `phase11_service-continues.png`, `phase11_liveness-restart.png`, `phase11_db-restart-recovery.png`, `phase11_scale-down.png`, `phase11_restore-verified.png`.
 
+### 4.8 Experiment D — access control and authenticated load
+
+The authorization rules were exercised on the deployed image with a 25-check
+probe (`docs/security-probe.txt`), not inferred from the source. It creates two
+independent students and confirms that:
+
+- anonymous requests to `/applications`, `/status/{id}`, `/me` and document
+  download return `401`;
+- student B's application list contains none of A's rows;
+- B filtering by A's `student_id` returns `403`, while A's status, download and
+  presigned URL return `404` to B;
+- B submitting an application as A, or uploading to A's application, returns
+  `403`/`404`;
+- HTML bytes declared as `image/png` return `415`, PNG bytes declared as
+  `application/pdf` return `400`, and PNG bytes declared as
+  `application/octet-stream` are accepted as PNG;
+- an absent or wrong admin token returns `401`, the correct token returns `200`;
+- logout makes A's token return `401` while B's token still works.
+
+All 25 checks passed.
+
+The authenticated task mix was then re-run at 100 users for 150 s with a 2
+users/s ramp: **41.1 RPS, 6,161 requests, 0 failures, p50 12 ms, p95 320 ms,
+p99 1.9 s**. The HPA expanded the Deployment from 2 to 5 replicas during the
+run. Login is the expensive operation: bcrypt cost 12 gave p50 2.5 s while 100
+users logged in over 50 s, with no failures.
+
+The first attempt used a 5 users/s ramp (100 users in 20 s). Both pods saturated
+their 500m CPU limits, `/health` took longer than the 1 s liveness timeout, and
+the kubelet restarted both healthy pods: 407 of 2,510 requests failed (16.2 %)
+with `connection refused` errors. This was a real configuration defect, not a
+load-test artefact. The probes were changed to a startup probe plus 3 s
+readiness and 5 s liveness timeouts, and the re-run above completed with zero
+restarts and zero failures. The lesson is that a probe timeout must exceed the
+worst-case handler latency under CPU throttling, and bcrypt verification is that
+worst case.
+
+**Evidence:** `docs/security-probe.txt`; the authenticated Locust statistics were
+captured from the running Locust web UI.
+
 ---
 
 ## 5. Discussion
@@ -252,7 +332,7 @@ Experiment 3 deserves a note: freezing PID 1 with `SIGSTOP` was attempted first,
 
 - **Declarative deployment.** The whole environment can be recreated from four manifests plus one Helm release; no manual cluster state is required beyond Secrets.
 - **Health probes.** The same `/health` endpoint supports both readiness (traffic only to ready pods) and liveness (automatic restart of a stuck container). Experiment 3 shows the liveness path works end to end.
-- **Stateless application tier.** Because sessions are not stored in the application process and documents live in MinIO, any replica can serve any request. This is what makes pod deletion and scale-down invisible to clients.
+- **Stateless application tier.** Session records live in PostgreSQL rather than in process memory, and documents live in MinIO, so any replica can serve any request. This is what makes pod deletion and scale-down invisible to clients.
 - **Persistent data tier.** The PVC is the reason the database survived pod deletion; the backup/restore test proves the dump is usable, not merely produced.
 - **Observability.** Prometheus and Grafana made the bottleneck visible: CPU requests saturate at ~97 % while limits remain below 20 %.
 
@@ -260,11 +340,30 @@ Experiment 3 deserves a note: freezing PID 1 with `SIGSTOP` was attempted first,
 
 The application pods are CPU-bound under load. With 100m CPU requested per pod and two pods, the namespace has 200m of guaranteed CPU; the stress run consumed essentially all of it. Latency tails grow sharply beyond 100 users while median latency stays low, which is the signature of queueing at the CPU request boundary rather than a memory or I/O limit. Raising the CPU request, adding replicas, or enabling the HPA would each move this boundary; the HPA experiment already demonstrated the replica path.
 
+Authentication adds two costs. Each protected request performs one indexed
+session lookup, which raised median latency from 7 ms to 12 ms. Login performs a
+bcrypt cost-12 verification, the most expensive handler in the application: 100
+logins spread over 50 s had a 2.5 s median and dominated CPU during the ramp. A
+production system would rate-limit `/login`, consider an external identity
+provider, and size the CPU limit for the verification cost rather than the read
+path. The probe-timeout bug in Section 4.8 is the same finding seen from the
+kubelet's side.
+
 The single-node cluster also means that "high availability" here is pod-level, not node-level. A node failure would take down every pod, including the database. A production design would use a multi-node cluster, a replicated database (or a managed database service), and object storage replicated across failure domains.
 
 ### 5.3 Evidence quality and hygiene
 
 All screenshots were captured from the running system during this project. Two early screenshots (`phase05_docker-run.png`, `phase05_minio-bucket.png`) contain development credentials in the command line. They are retained because they document real commands, but the credentials are local development values and the report does not present them as a pattern to copy. The security sweep screenshot confirms that `.env` is ignored by git and has never been tracked.
+
+The final repository also carries an MIT `LICENSE`, a UTF-8 `requirements.txt`
+(the original PowerShell redirect produced UTF-16, which GitHub and many tools
+render badly), a `.env.example` with placeholder values, and a repository
+description and topics. Development fallbacks for the database URL, MinIO keys
+and admin token were removed from `app/config.py`; configuration now fails fast
+instead of silently running with known credentials. `argon2-cffi`,
+`pycryptodome` and `opentelemetry-api` remain in the pinned file because they are
+transitive dependencies of `minio` and `fastapi`, not because the application
+imports them directly.
 
 ---
 
@@ -278,12 +377,15 @@ All screenshots were captured from the running system during this project. Two e
 | PowerShell 5.1 does not parse some JSON patch quoting | Used `--patch-file` with a JSON file | Keep complex patches in files, not inline strings |
 | HPA scaled to 5 replicas and stayed there briefly after load stopped | Waited for the scale-down stabilization window / removed the HPA for the idle capture | Autoscalers have hysteresis by design; plan around it when capturing evidence |
 | Image pull behaviour with a locally built image | `minikube image load` and `imagePullPolicy: IfNotPresent` | Local clusters need an explicit image-loading step |
+| Early API trusted a client-supplied `student_id` and returned every application | Added opaque session tokens and SQL ownership checks, then proved the rules with a 25-check probe | A login endpoint that returns an id protects nothing; authorization must be enforced on every request |
+| A 1 s liveness timeout restarted healthy pods during a login burst | Added a startup probe and raised readiness/liveness timeouts to 3 s/5 s | Probe timeouts must exceed worst-case handler latency under CPU throttling |
+| Docker reused a cached `COPY app` layer, deploying a stale image | Rebuilt with `--no-cache` and verified the file inside the image before rollout | Verify the artefact, not just the build exit code |
 
 ---
 
 ## 7. Conclusion
 
-The project delivered a working private cloud for a student services portal, not just a set of manifests. The application runs with two replicas behind a Kubernetes Service, stores structured data in PostgreSQL on a PersistentVolumeClaim, stores documents in MinIO, and is monitored by Prometheus and Grafana. Load testing reached a measured 200 concurrent users and about 99 requests per second with a 7 ms median and 52 ms p95, and the fault-tolerance experiments showed automatic recovery from pod deletion, an unhealthy container, database pod restart and scale-down.
+The project delivered a working private cloud for a student services portal, not just a set of manifests. The application runs with two replicas behind a Kubernetes Service, stores structured data in PostgreSQL on a PersistentVolumeClaim, stores documents in MinIO, and is monitored by Prometheus and Grafana. Access is controlled by server-side session tokens with per-record ownership checks, verified by 25 passing probes. Load testing reached a measured 200 concurrent users (pre-auth build) and 41.1 requests per second for the authenticated mix at 100 users, and the fault-tolerance experiments showed automatic recovery from pod deletion, an unhealthy container, database pod restart and scale-down.
 
 The most important engineering result is the identification of CPU requests as the binding constraint. That finding explains the latency curve and points directly at the next improvement: more replicas, a larger CPU request, or both. The project also demonstrated that persistence and backup/restore must be tested, not assumed: deleting the database pod was harmless only because the data was on a PVC, and the dump was trustworthy only after it was restored into a separate database and compared.
 
@@ -293,14 +395,17 @@ The most important engineering result is the identification of CPU requests as t
 2. Replace the single PostgreSQL StatefulSet with a replicated setup (e.g., CloudNativePG) and test failover.
 3. Add application-level Prometheus metrics (`/metrics`) and alerting rules for error rate and p95 latency.
 4. Add an Ingress controller with TLS instead of NodePort/port-forward.
-5. Add CI to build and scan the image, and a GitOps controller to reconcile the manifests.
-6. Automate the load and fault experiments as a repeatable test suite.
+5. Replace the `localStorage` bearer token with an `HttpOnly`, `SameSite` cookie plus CSRF protection, and add rate limiting to `/login`.
+6. Add CI to build and scan the image, run the authorization probe, and a GitOps controller to reconcile the manifests.
+7. Automate the load and fault experiments as a repeatable test suite.
 
 ---
 
 ## Appendix A — Evidence index
 
 Every screenshot is listed with its content and status in [`screenshots/NAMING_MAP.md`](../screenshots/NAMING_MAP.md). The report refers to the files by name; the naming convention is `phase##_descriptive-name.png` inside `screenshots/phase##/`.
+
+Text evidence: [`security-probe.txt`](security-probe.txt) records the 25 authorization checks against the deployed build, and [`checklist.md`](checklist.md) lists the commands and expected values for the demonstration.
 
 ## Appendix B — Reproduction summary
 
@@ -336,3 +441,7 @@ kubectl port-forward svc/student-portal 8080:80
 - **How do you know the backup works?** It was restored into a separate database and the row counts and record contents were compared with the source.
 - **What is the bottleneck?** CPU requests: the pods reach ~97 % of their requested CPU while staying below 20 % of their limits, so latency tails grow once the guaranteed CPU is exhausted.
 - **Is this highly available?** At the pod level, yes; at the node level, no, because the cluster has a single node.
+- **How does authorization work?** Login returns a random bearer token; only its SHA-256 digest is stored in `sessions` with a 12-hour expiry. Every data endpoint resolves the caller from that token and filters rows by owner, so a client-supplied `student_id` is ignored or rejected.
+- **What happens if I request another student's document?** The ownership join returns no row and the API responds `404`, so ids cannot be probed. `docs/security-probe.txt` records the check.
+- **Where do credentials come from?** Required environment variables sourced from Kubernetes Secrets (or a local, git-ignored `.env`); there are no fallback defaults in the code.
+- **Is the token in `localStorage` ideal?** No; it depends on the absence of XSS. An `HttpOnly` cookie with CSRF protection is the stronger design and is listed as future work.

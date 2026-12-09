@@ -13,9 +13,14 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
+RUN useradd --create-home --uid 10001 appuser
+
 COPY --from=builder /install /usr/local
 COPY app ./app
 COPY scripts ./scripts
+RUN chown -R appuser:appuser /app
+
+USER appuser
 
 EXPOSE 5000
 

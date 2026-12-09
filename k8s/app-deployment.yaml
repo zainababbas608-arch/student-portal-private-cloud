@@ -25,18 +25,28 @@ spec:
                 name: portal-config
             - secretRef:
                 name: portal-secrets
+          startupProbe:
+            httpGet:
+              path: /health
+              port: 5000
+            periodSeconds: 2
+            failureThreshold: 30
           readinessProbe:
             httpGet:
               path: /health
               port: 5000
-            initialDelaySeconds: 3
             periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 3
           livenessProbe:
             httpGet:
               path: /health
               port: 5000
-            initialDelaySeconds: 10
             periodSeconds: 10
+            # bcrypt logins can saturate a 500m CPU limit; a 1s probe timeout
+            # made kubelet restart healthy pods during a login burst.
+            timeoutSeconds: 5
+            failureThreshold: 3
           resources:
             requests:
               cpu: 100m

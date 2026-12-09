@@ -1,4 +1,4 @@
-const STORAGE_KEY = "portal.student";
+const STORAGE_KEY = "portal.session";
 const $ = (sel) => document.querySelector(sel);
 
 const els = {
@@ -25,28 +25,40 @@ const els = {
   toast: $("#toast"),
 };
 
-let student = readStudent();
+let session = readSession();
 let activeApplication = null;
 let toastTimer = null;
 
-function readStudent() {
+function readSession() {
   try {
-    return JSON.parse(localStorage.getItem(STORAGE_KEY) || "null");
+    const value = JSON.parse(localStorage.getItem(STORAGE_KEY) || "null");
+    return value && value.token ? value : null;
   } catch {
     return null;
   }
 }
 
-function saveStudent(value) {
-  student = value;
+function saveSession(value) {
+  session = value;
   if (value) localStorage.setItem(STORAGE_KEY, JSON.stringify(value));
   else localStorage.removeItem(STORAGE_KEY);
 }
 
+function student() {
+  return session ? session.student : null;
+}
+
 async function api(path, options = {}) {
-  const response = await fetch(path, options);
+  const headers = new Headers(options.headers || {});
+  if (session && session.token) headers.set("Authorization", `Bearer ${session.token}`);
+  const response = await fetch(path, { ...options, headers });
   const type = response.headers.get("content-type") || "";
   const body = type.includes("application/json") ? await response.json() : await response.text();
+  if (response.status === 401 && session) {
+    saveSession(null);
+    showSignedOut();
+    toast("Your session expired. Please sign in again.", "error");
+  }
   if (!response.ok) {
     let detail = body && body.detail !== undefined ? body.detail : body;
     if (Array.isArray(detail)) detail = detail.map((d) => d.msg || JSON.stringify(d)).join("; ");
@@ -91,12 +103,14 @@ function statusBadge(status) {
 }
 
 function showSignedIn() {
+  const me = student();
+  if (!me) return showSignedOut();
   els.auth.classList.add("hidden");
   els.workspace.classList.remove("hidden");
   els.session.classList.remove("hidden");
-  els.who.textContent = student.name || student.email;
+  els.who.textContent = me.name || me.email;
   const nameInput = els.applicationForm.elements.full_name;
-  if (student.name && !nameInput.value) nameInput.value = student.name;
+  if (me.name && !nameInput.value) nameInput.value = me.name;
   loadApplications();
 }
 
@@ -109,10 +123,10 @@ function showSignedOut() {
 }
 
 async function loadApplications() {
-  if (!student) return;
+  if (!session) return;
   els.applicationList.innerHTML = '<p class="empty">Loading…</p>';
   try {
-    const rows = await api(`/applications?student_id=${encodeURIComponent(student.id)}`);
+    const rows = await api("/applications");
     renderApplications(rows);
   } catch (error) {
     els.applicationList.innerHTML = '<p class="empty">Could not load applications.</p>';
@@ -197,8 +211,21 @@ async function openStatus(id) {
   }
 }
 
-function openDocument(id) {
-  window.open(`/documents/${encodeURIComponent(id)}/download`, "_blank", "noopener");
+async function openDocument(id) {
+  try {
+    // window.open cannot send an Authorization header, so fetch the bytes with
+    // the session token and open a local blob URL instead.
+    const response = await fetch(`/documents/${encodeURIComponent(id)}/download`, {
+      headers: { Authorization: `Bearer ${session.token}` },
+    });
+    if (!response.ok) throw new Error(`Could not open document (HTTP ${response.status})`);
+    const blob = await response.blob();
+    const url = URL.createObjectURL(blob);
+    window.open(url, "_blank", "noopener");
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+  } catch (error) {
+    toast(error.message, "error");
+  }
 }
 
 function formatBytes(bytes) {
@@ -224,9 +251,9 @@ els.registerForm.addEventListener("submit", async (event) => {
         password: data.get("password"),
       }),
     });
-    saveStudent({ id: result.id, name: result.name, email: result.email });
+    saveSession({ token: result.token, student: result.student });
     form.reset();
-    toast(`Welcome, ${result.name}. Your account is ready.`);
+    toast(`Welcome, ${result.student.name}. Your account is ready.`);
     showSignedIn();
   } catch (error) {
     toast(error.message, "error");
@@ -241,13 +268,15 @@ els.loginForm.addEventListener("submit", async (event) => {
   setBusy(form, true);
   try {
     const data = new FormData(form);
-    const email = data.get("email").trim();
     const result = await api("/login", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ email, password: data.get("password") }),
+      body: JSON.stringify({
+        email: data.get("email").trim(),
+        password: data.get("password"),
+      }),
     });
-    saveStudent({ id: result.student_id, email });
+    saveSession({ token: result.token, student: result.student });
     form.reset();
     toast("Signed in.");
     showSignedIn();
@@ -268,14 +297,14 @@ els.applicationForm.addEventListener("submit", async (event) => {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        student_id: student.id,
         full_name: data.get("full_name").trim(),
         program: data.get("program"),
       }),
     });
     toast(`Application #${result.application_id} submitted.`);
     form.reset();
-    if (student.name) form.elements.full_name.value = student.name;
+    const me = student();
+    if (me && me.name) form.elements.full_name.value = me.name;
     await loadApplications();
   } catch (error) {
     toast(error.message, "error");
@@ -313,8 +342,13 @@ els.uploadForm.addEventListener("submit", async (event) => {
   }
 });
 
-els.logout.addEventListener("click", () => {
-  saveStudent(null);
+els.logout.addEventListener("click", async () => {
+  try {
+    await api("/logout", { method: "POST" });
+  } catch {
+    /* the local session is cleared regardless */
+  }
+  saveSession(null);
   showSignedOut();
   toast("Signed out.");
 });
@@ -330,5 +364,16 @@ async function checkService() {
   }
 }
 
+async function restoreSession() {
+  if (!session) return;
+  try {
+    const me = await api("/me");
+    saveSession({ token: session.token, student: me });
+    showSignedIn();
+  } catch {
+    /* api() clears the session on 401 */
+  }
+}
+
 checkService();
-if (student) showSignedIn();
+restoreSession();
